@@ -124,12 +124,15 @@ try {
     $statusTrav = & curl.exe -s --path-as-is -o NUL -w "%{http_code}" "$BaseUrl/%2e%2e/CMakeLists.txt"
     Assert-Condition ($statusTrav -eq "403" -or $statusTrav -eq "400") "Expected 403/400 for traversal, got $statusTrav"
 
-    $status405 = & curl.exe -s -X PUT -o NUL -w "%{http_code}" "$BaseUrl/ping"
-    Assert-Condition ($status405 -eq "405") "Expected 405 for PUT, got $status405"
-    Write-Host "[PASS] 404 ($status404), traversal block ($statusTrav), and PUT 405 ($status405) verified"
+    $status405Put = & curl.exe -s -X PUT -H "Content-Length: 0" -o NUL -w "%{http_code}" "$BaseUrl/ping"
+    Assert-Condition ($status405Put -eq "405") "Expected 405 for PUT, got $status405Put"
+
+    $status405Delete = & curl.exe -s -X DELETE -o NUL -w "%{http_code}" "$BaseUrl/ping"
+    Assert-Condition ($status405Delete -eq "405") "Expected 405 for DELETE, got $status405Delete"
+    Write-Host "[PASS] 404 ($status404), traversal block ($statusTrav), PUT 405 ($status405Put), DELETE 405 ($status405Delete) verified"
 
     Write-Host "=== 7. Verify Stop() via POST /stop ==="
-    $rStop = Invoke-WebRequest -Uri "$BaseUrl/stop" -Method Post -UseBasicParsing
+    $rStop = Invoke-WebRequest -Uri "$BaseUrl/stop" -Method Post -Body "" -UseBasicParsing
     Assert-Condition ($rStop.StatusCode -eq 200 -and $rStop.Content -eq "stopped") "POST /stop expected 200 'stopped'"
 
     $exited = $cscriptProc.WaitForExit(5000)
