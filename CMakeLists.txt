@@ -14,6 +14,18 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(WSH_MANIFEST_ARCH "amd64")
+else()
+    set(WSH_MANIFEST_ARCH "x86")
+endif()
+
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/WshHttpServer.manifest.in
+    ${CMAKE_CURRENT_BINARY_DIR}/WshHttpServer.manifest
+    @ONLY
+)
+
 add_library(WshHttpServer SHARED
     src/ComGuids.h
     src/DllMain.cpp
@@ -42,6 +54,11 @@ target_compile_definitions(WshHttpServer
 
 if(MSVC)
     target_compile_options(WshHttpServer PRIVATE /W4 /utf-8 /EHsc)
+    # Link CRT statically so WshHttpServer.dll + WshHttpServer.manifest can be copied
+    # and loaded via Registration-Free COM without requiring VC++ Redistributable.
+    set_property(TARGET WshHttpServer PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
 endif()
 
 target_link_libraries(WshHttpServer
@@ -56,6 +73,13 @@ target_link_libraries(WshHttpServer
 set_target_properties(WshHttpServer PROPERTIES
     OUTPUT_NAME "WshHttpServer"
     PREFIX ""
+)
+
+add_custom_command(TARGET WshHttpServer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_BINARY_DIR}/WshHttpServer.manifest
+        $<TARGET_FILE_DIR:WshHttpServer>/WshHttpServer.manifest
+    COMMENT "Copying Registration-Free COM manifest alongside WshHttpServer.dll"
 )
 
 include(CTest)

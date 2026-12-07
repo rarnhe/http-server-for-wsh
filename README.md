@@ -1,6 +1,6 @@
 # http-server-for-wsh
 
-Minimal prototype of a **C++ COM DLL + Windows HTTP.sys (v2.0)** HTTP server built with **CMake + Visual Studio**, callable from Windows Script Host (**JScript**) via `ActiveXObject`.
+Minimal prototype of a **C++ COM DLL + Windows HTTP.sys (v2.0)** HTTP server built with **CMake + Visual Studio**, callable from Windows Script Host (**JScript**) either **without registration (Registration-Free COM via `Microsoft.Windows.ActCtx` + `.manifest`)** or via standard `regsvr32` + `ActiveXObject`.
 
 Scope is intentionally minimal (no business logic):
 - **GET** requests (`Method`, `Path`, `Query`, `RawUrl`, `SendText`)
@@ -11,12 +11,13 @@ Scope is intentionally minimal (no business logic):
 
 ## Project Structure
 
-- `CMakeLists.txt` — Builds `WshHttpServer.dll` (COM DLL) and `test_http_server` (CTest integration suite) using Visual Studio
-- `src/` — Pure Win32 C++ COM (`IDispatch`, `IClassFactory`, `regsvr32` registration) + HTTP.sys v2.0 implementation (no ATL/MFC or third-party dependencies)
-- `examples/demo_server.js` — Minimal WSH JScript ActiveX host
+- `CMakeLists.txt` — Builds `WshHttpServer.dll` (static CRT `/MT` in Release for portable deployment), generates `WshHttpServer.manifest` beside the DLL, and builds `test_http_server` (CTest)
+- `src/` — Pure Win32 C++ COM (`IDispatch`, `IClassFactory`, `regsvr32` registration) + HTTP.sys v2.0 implementation + `WshHttpServer.manifest.in`
+- `examples/demo_regfree.js` — Standalone **Registration-Free COM** WSH JScript host (no `regsvr32` needed)
+- `examples/demo_server.js` — WSH JScript host supporting both Reg-Free COM (with manifest arg) and Registered COM
 - `examples/www/` — Sample static files (`index.html`, `hello.txt`, `data.json`, `empty.txt`)
 - `tests/test_http_server.cpp` — C++ COM + HTTP.sys + WinHTTP automated tests
-- `tests/test_wsh_e2e.ps1` — End-to-end `regsvr32` + `cscript.exe` JScript `ActiveXObject` verification
+- `tests/test_wsh_e2e.ps1` — End-to-end verification of **Registration-Free COM** (confirming clean registry) and **Registered COM** (`regsvr32`)
 - `.github/workflows/ci.yml` — Windows GitHub Actions CI pipeline
 - `test_report.md` — Dual-track verification report
 
@@ -27,16 +28,37 @@ cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
-Output DLL: `build\Release\WshHttpServer.dll`
+Output files in `build\Release\`:
+- `WshHttpServer.dll`
+- `WshHttpServer.manifest`
 
-## Register & Run with WSH JScript
+## Usage Option 1: Registration-Free COM (Recommended, No `regsvr32`)
+
+Keep `WshHttpServer.dll` and `WshHttpServer.manifest` in the same directory and load via Windows built-in `Microsoft.Windows.ActCtx`:
+
+```javascript
+var actCtx = new ActiveXObject("Microsoft.Windows.ActCtx");
+actCtx.Manifest = "C:\\path\\to\\WshHttpServer.manifest";
+var server = actCtx.CreateObject("WshHttpServer.Server");
+
+server.StaticRoot = "C:\\path\\to\\www";
+server.Start("http://127.0.0.1:18080/");
+```
+
+Run directly with 64-bit `cscript.exe` (no `regsvr32` required):
+
+```powershell
+C:\Windows\System32\cscript.exe //Nologo examples\demo_regfree.js build\Release\WshHttpServer.manifest http://127.0.0.1:18080/ examples\www
+```
+
+## Usage Option 2: Standard Registered COM (`regsvr32`)
 
 ```powershell
 # Register COM DLL (x64; falls back to HKCU if not elevated)
 regsvr32 /s build\Release\WshHttpServer.dll
 
-# Run minimal JScript ActiveX server
-cscript //Nologo examples\demo_server.js http://127.0.0.1:18080/ examples\www
+# Run JScript host using standard ActiveXObject("WshHttpServer.Server")
+C:\Windows\System32\cscript.exe //Nologo examples\demo_server.js http://127.0.0.1:18080/ examples\www
 
 # Unregister COM DLL when done
 regsvr32 /u /s build\Release\WshHttpServer.dll

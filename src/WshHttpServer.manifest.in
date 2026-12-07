@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+    type="win32"
+    name="WshHttpServer"
+    version="1.0.0.0"
+    processorArchitecture="@WSH_MANIFEST_ARCH@" />
+  <file name="WshHttpServer.dll">
+    <comClass
+      clsid="{7A4C2E91-5B8D-4F13-9C24-6E8A1D3F5B02}"
+      threadingModel="Both"
+      progid="WshHttpServer.Server"
+      description="WSH Minimal HTTP.sys Server" />
+  </file>
+</assembly>

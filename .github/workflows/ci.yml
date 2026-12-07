@@ -24,13 +24,15 @@ jobs:
       - name: Build COM DLL and tests (Release)
         run: cmake --build build --config Release --parallel
 
-      - name: Verify DLL artifact and COM exports (dumpbin)
+      - name: Verify DLL artifact, SxS manifest, and COM exports (dumpbin)
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS_PATH=%%i
           if not defined VS_PATH exit /b 1
           call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
           if not exist "build\Release\WshHttpServer.dll" exit /b 1
+          if not exist "build\Release\WshHttpServer.manifest" exit /b 1
+          type build\Release\WshHttpServer.manifest
           dumpbin /exports build\Release\WshHttpServer.dll > exports.txt
           type exports.txt
           findstr /C:"DllGetClassObject" exports.txt || exit /b 1
@@ -41,18 +43,22 @@ jobs:
       - name: Run C++ COM + HTTP.sys integration tests (CTest)
         run: ctest --test-dir build -C Release --output-on-failure --verbose
 
-      - name: Run WSH JScript ActiveX E2E tests (regsvr32 + cscript.exe)
+      - name: Run WSH JScript E2E tests (Reg-Free COM + Registered COM)
         shell: pwsh
         run: |
           ./tests/test_wsh_e2e.ps1 `
             -DllPath "./build/Release/WshHttpServer.dll" `
+            -ManifestPath "./build/Release/WshHttpServer.manifest" `
             -DemoScriptPath "./examples/demo_server.js" `
             -StaticRootPath "./examples/www" `
-            -Port 18282
+            -RegFreePort 18383 `
+            -RegisteredPort 18282
 
-      - name: Upload compiled COM DLL artifact
+      - name: Upload compiled COM DLL and SxS manifest artifacts
         uses: actions/upload-artifact@v4
         with:
           name: WshHttpServer-win-x64
-          path: build/Release/WshHttpServer.dll
+          path: |
+            build/Release/WshHttpServer.dll
+            build/Release/WshHttpServer.manifest
           if-no-files-found: error

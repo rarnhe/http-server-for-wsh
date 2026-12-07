@@ -1,11 +1,25 @@
 // Minimal WSH JScript host for WshHttpServer.Server (C++ COM DLL + HTTP.sys)
-// Usage: cscript //Nologo examples\demo_server.js [urlPrefix] [staticRoot]
+// Usage:
+//   Registered COM:
+//     cscript //Nologo examples\demo_server.js [urlPrefix] [staticRoot]
+//   Registration-Free COM (no regsvr32 required):
+//     cscript //Nologo examples\demo_server.js [urlPrefix] [staticRoot] [manifestPath]
 // Pure ES3 JScript (no business logic; demonstrates GET, POST, static files, Stop).
 
 var urlPrefix = WScript.Arguments.Length > 0 ? WScript.Arguments(0) : "http://127.0.0.1:18080/";
 var staticRoot = WScript.Arguments.Length > 1 ? WScript.Arguments(1) : "";
+var manifestPath = WScript.Arguments.Length > 2 ? WScript.Arguments(2) : "";
 
-var server = new ActiveXObject("WshHttpServer.Server");
+var actCtx = null;
+var server = null;
+
+if (manifestPath.length > 0) {
+    actCtx = new ActiveXObject("Microsoft.Windows.ActCtx");
+    actCtx.Manifest = manifestPath;
+    server = actCtx.CreateObject("WshHttpServer.Server");
+} else {
+    server = new ActiveXObject("WshHttpServer.Server");
+}
 
 if (staticRoot.length > 0) {
     server.StaticRoot = staticRoot;
