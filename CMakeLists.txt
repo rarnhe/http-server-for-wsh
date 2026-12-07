@@ -61,13 +61,9 @@ if(MSVC)
     )
 elseif(MINGW)
     target_compile_options(WshHttpServer PRIVATE -Wall -Wextra)
-    # Link GCC/C++ runtimes statically so cscript.exe can load WshHttpServer.dll
-    # without needing mingw64\bin on PATH.
-    target_link_options(WshHttpServer PRIVATE -static-libgcc -static-libstdc++ -Wl,--kill-at)
-    find_library(MINGW_WINPTHREAD_STATIC NAMES libwinpthread.a)
-    if(MINGW_WINPTHREAD_STATIC)
-        target_link_options(WshHttpServer PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
-    endif()
+    # Statically link MinGW runtimes (libgcc/libstdc++/winpthread) while keeping
+    # Windows system import libs (httpapi/ole32/oleaut32/advapi32) dynamic.
+    target_link_options(WshHttpServer PRIVATE -static -Wl,--kill-at)
 endif()
 
 target_link_libraries(WshHttpServer
@@ -115,10 +111,7 @@ if(BUILD_TESTING)
         target_compile_options(test_http_server PRIVATE /W4 /utf-8 /EHsc)
     elseif(MINGW)
         target_compile_options(test_http_server PRIVATE -Wall -Wextra)
-        target_link_options(test_http_server PRIVATE -municode -static-libgcc -static-libstdc++)
-        if(MINGW_WINPTHREAD_STATIC)
-            target_link_options(test_http_server PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
-        endif()
+        target_link_options(test_http_server PRIVATE -municode -static)
     endif()
 
     target_link_libraries(test_http_server
