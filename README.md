@@ -68,6 +68,8 @@ regsvr32 /u /s build\Release\WshHttpServer.dll
 
 ## COM API (`WshHttpServer.Server`)
 
+All responses (dynamic, binary, static files, and errors) automatically include default HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`), which can be customized or overridden via `server.SetDefaultHeader` or `req.SetHeader`.
+
 ### `WshHttpServer.Server`
 | Member | Kind | Description |
 |---|---|---|
@@ -75,6 +77,7 @@ regsvr32 /u /s build\Release\WshHttpServer.dll
 | `Stop()` | Method | Gracefully stops HTTP.sys, joins worker thread, releases port (idempotent) |
 | `NextRequest([timeoutMs])` | Method | Waits for next dynamic `GET`/`POST` request (`-1` infinite, `0` poll, `>0` ms); returns request object or `null` |
 | `SetStaticRoot(dirPath)` | Method | Sets root directory for automatic kernel-mode static file serving |
+| `SetDefaultHeader(name, value)` | Method | Sets/overrides a server-wide default response header (empty value removes it; rejects CR/LF) |
 | `StaticRoot` | Property (R/W) | Gets or sets static root directory |
 | `IsRunning` | Property (R) | `true` while server is running |
 | `UrlPrefix` | Property (R) | Bound URL prefix |
@@ -88,8 +91,17 @@ regsvr32 /u /s build\Release\WshHttpServer.dll
 | `Query` | Property (R) | Query string without leading `?` |
 | `RawUrl` | Property (R) | Raw request URL |
 | `ContentType` | Property (R) | Request `Content-Type` header |
+| `Host` | Property (R) | Request `Host` header |
+| `Origin` | Property (R) | Request `Origin` header (empty if absent) |
+| `Referer` | Property (R) | Request `Referer` header (empty if absent) |
+| `UserAgent` | Property (R) | Request `User-Agent` header (empty if absent) |
+| `RemoteAddress` | Property (R) | Client IP address (e.g. `"127.0.0.1"`, `"::1"`) |
+| `Headers` | Property (R) | All request headers formatted as `"Name: Value\r\n..."` |
 | `Body` | Property (R) | UTF-8 decoded request body |
 | `BodyLength` | Property (R) | Request body length in bytes |
 | `Responded` | Property (R) | `true` if a response has been sent |
-| `SendText(statusCode, body[, contentType])` | Method | Sends UTF-8 response (default `text/plain; charset=utf-8`) |
+| `GetHeader(name)` | Method | Case-insensitive lookup for any request header (known or unknown) |
+| `SetHeader(name, value)` | Method | Sets/overrides a response header for this request (empty value suppresses a default header; rejects CR/LF) |
+| `SendText(statusCode, body[, contentType])` | Method | Sends UTF-8 text response (default `text/plain; charset=utf-8`) |
+| `SendBase64(statusCode, base64Body[, contentType])` | Method | Decodes Base64 and sends arbitrary raw memory bytes (default `application/octet-stream`) |
 | `SendFile(filePath[, contentType])` | Method | Sends file via HTTP.sys kernel `HttpDataChunkFromFileHandle` |

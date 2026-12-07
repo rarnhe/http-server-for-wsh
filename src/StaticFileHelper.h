@@ -7,6 +7,17 @@ namespace wsh_http {
 std::string Utf16ToUtf8(const std::wstring& input);
 std::wstring Utf8ToUtf16(const std::string& input);
 
+// Decodes standard or URL-safe Base64 (ignoring ASCII whitespace) into raw bytes.
+// Returns false on invalid characters or malformed length/padding.
+bool Base64Decode(const std::string& input, std::string& outBytes);
+
+// Validates HTTP response header name/value to prevent CRLF injection.
+bool IsValidHeaderName(const std::string& name) noexcept;
+bool IsValidHeaderValue(const std::string& value) noexcept;
+
+// Case-insensitive ASCII string comparison.
+bool AsciiEqualsIgnoreCase(const std::string& a, const std::string& b) noexcept;
+
 // Canonicalizes a directory path and removes trailing backslashes (except drive root).
 std::wstring NormalizeDirectoryPath(const std::wstring& dirPath);
 

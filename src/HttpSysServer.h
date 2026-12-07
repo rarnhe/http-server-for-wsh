@@ -13,8 +13,12 @@
 #include <shared_mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace wsh_http {
+
+using HeaderList = std::vector<std::pair<std::string, std::string>>;
 
 struct ReceivedRequest {
     HTTP_REQUEST_ID requestId = HTTP_NULL_ID;
@@ -23,13 +27,19 @@ struct ReceivedRequest {
     std::wstring query;
     std::wstring rawUrl;
     std::wstring contentType;
+    std::wstring host;
+    std::wstring origin;
+    std::wstring referer;
+    std::wstring userAgent;
+    std::wstring remoteAddress;
+    HeaderList headers;
     std::string bodyBytes;
 };
 
 // Thread-safe HTTP.sys v2 server engine shared by the COM server and active request objects.
 class HttpServerCore {
 public:
-    HttpServerCore() = default;
+    HttpServerCore();
     ~HttpServerCore();
 
     HttpServerCore(const HttpServerCore&) = delete;
@@ -44,24 +54,40 @@ public:
     std::wstring GetUrlPrefix() const;
     ULONG GetLastErrorCode() const noexcept;
 
+    // Sets or overrides a server-wide default response header.
+    // Passing an empty value removes that default header.
+    bool SetDefaultHeader(const std::string& name, const std::string& value);
+    HeaderList GetDefaultHeadersSnapshot() const;
+
     // Waits for the next dynamic GET/POST request.
     // timeoutMs < 0: wait indefinitely until a request arrives or Stop() is called.
     // timeoutMs == 0: poll immediately.
     // timeoutMs > 0: wait up to timeoutMs milliseconds.
     bool NextRequest(int timeoutMs, ReceivedRequest& outRequest);
 
+    bool SendBytesResponse(
+        HTTP_REQUEST_ID requestId,
+        USHORT statusCode,
+        const std::string& bodyBytes,
+        const std::string& contentType,
+        const HeaderList& extraHeaders = {},
+        const std::string& allowHeader = {}
+    );
+
     bool SendTextResponse(
         HTTP_REQUEST_ID requestId,
         USHORT statusCode,
         const std::string& bodyUtf8,
         const std::string& contentType,
+        const HeaderList& extraHeaders = {},
         const std::string& allowHeader = {}
     );
 
     bool SendFileResponse(
         HTTP_REQUEST_ID requestId,
         const std::wstring& filePath,
-        const std::string& explicitContentType
+        const std::string& explicitContentType,
+        const HeaderList& extraHeaders = {}
     );
 
 private:
@@ -84,6 +110,7 @@ private:
 
     std::wstring urlPrefix_;
     std::wstring staticRoot_;
+    HeaderList defaultHeaders_;
 
     bool httpInitialized_ = false;
     HTTP_SERVER_SESSION_ID sessionId_ = 0;
@@ -133,7 +160,8 @@ private:
         kDispIdStaticRoot = 5,
         kDispIdIsRunning = 6,
         kDispIdUrlPrefix = 7,
-        kDispIdLastError = 8
+        kDispIdLastError = 8,
+        kDispIdSetDefaultHeader = 9
     };
 
     std::atomic<ULONG> refCount_{ 1 };

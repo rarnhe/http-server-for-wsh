@@ -4,11 +4,13 @@
 #include "HttpRequestObject.h"
 #include "StaticFileHelper.h"
 
+#include <ws2tcpip.h>
 #include <objbase.h>
 #include <oleauto.h>
 #include <wchar.h>
 
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -74,6 +76,205 @@ std::wstring NormalizeUrlPrefix(const std::wstring& prefix) {
     return normalized;
 }
 
+std::wstring FormatRemoteAddress(const SOCKADDR* pAddr) {
+    if (pAddr == nullptr) {
+        return {};
+    }
+    if (pAddr->sa_family == AF_INET) {
+        const auto* sin = reinterpret_cast<const SOCKADDR_IN*>(pAddr);
+        const auto& b = sin->sin_addr.S_un.S_un_b;
+        wchar_t buf[32]{};
+        std::swprintf(buf, sizeof(buf) / sizeof(buf[0]), L"%u.%u.%u.%u", b.s_b1, b.s_b2, b.s_b3, b.s_b4);
+        return buf;
+    }
+    if (pAddr->sa_family == AF_INET6) {
+        const auto* sin6 = reinterpret_cast<const SOCKADDR_IN6*>(pAddr);
+        const unsigned char* bytes = sin6->sin6_addr.u.Byte;
+        bool isLoopback = true;
+        for (int i = 0; i < 15; ++i) {
+            if (bytes[i] != 0) {
+                isLoopback = false;
+                break;
+            }
+        }
+        if (isLoopback && bytes[15] == 1) {
+            return L"::1";
+        }
+        wchar_t buf[64]{};
+        std::swprintf(
+            buf,
+            sizeof(buf) / sizeof(buf[0]),
+            L"%x:%x:%x:%x:%x:%x:%x:%x",
+            (static_cast<unsigned>(bytes[0]) << 8) | bytes[1],
+            (static_cast<unsigned>(bytes[2]) << 8) | bytes[3],
+            (static_cast<unsigned>(bytes[4]) << 8) | bytes[5],
+            (static_cast<unsigned>(bytes[6]) << 8) | bytes[7],
+            (static_cast<unsigned>(bytes[8]) << 8) | bytes[9],
+            (static_cast<unsigned>(bytes[10]) << 8) | bytes[11],
+            (static_cast<unsigned>(bytes[12]) << 8) | bytes[13],
+            (static_cast<unsigned>(bytes[14]) << 8) | bytes[15]
+        );
+        return buf;
+    }
+    return {};
+}
+
+std::string ExtractKnownRequestHeader(const HTTP_REQUEST* pRequest, HTTP_HEADER_ID id) {
+    const auto& hdr = pRequest->Headers.KnownHeaders[id];
+    if (hdr.pRawValue != nullptr && hdr.RawValueLength > 0) {
+        return std::string(hdr.pRawValue, hdr.RawValueLength);
+    }
+    return {};
+}
+
+void CollectAllRequestHeaders(const HTTP_REQUEST* pRequest, HeaderList& outHeaders) {
+    struct KnownHeaderDef {
+        HTTP_HEADER_ID id;
+        const char* name;
+    };
+    static constexpr KnownHeaderDef kKnownRequestHeaders[] = {
+        { HttpHeaderCacheControl, "Cache-Control" },
+        { HttpHeaderConnection, "Connection" },
+        { HttpHeaderDate, "Date" },
+        { HttpHeaderKeepAlive, "Keep-Alive" },
+        { HttpHeaderPragma, "Pragma" },
+        { HttpHeaderTrailer, "Trailer" },
+        { HttpHeaderTransferEncoding, "Transfer-Encoding" },
+        { HttpHeaderUpgrade, "Upgrade" },
+        { HttpHeaderVia, "Via" },
+        { HttpHeaderWarning, "Warning" },
+        { HttpHeaderAllow, "Allow" },
+        { HttpHeaderContentLength, "Content-Length" },
+        { HttpHeaderContentType, "Content-Type" },
+        { HttpHeaderContentEncoding, "Content-Encoding" },
+        { HttpHeaderContentLanguage, "Content-Language" },
+        { HttpHeaderContentLocation, "Content-Location" },
+        { HttpHeaderContentMd5, "Content-MD5" },
+        { HttpHeaderContentRange, "Content-Range" },
+        { HttpHeaderExpires, "Expires" },
+        { HttpHeaderLastModified, "Last-Modified" },
+        { HttpHeaderAccept, "Accept" },
+        { HttpHeaderAcceptCharset, "Accept-Charset" },
+        { HttpHeaderAcceptEncoding, "Accept-Encoding" },
+        { HttpHeaderAcceptLanguage, "Accept-Language" },
+        { HttpHeaderAuthorization, "Authorization" },
+        { HttpHeaderCookie, "Cookie" },
+        { HttpHeaderExpect, "Expect" },
+        { HttpHeaderFrom, "From" },
+        { HttpHeaderHost, "Host" },
+        { HttpHeaderIfMatch, "If-Match" },
+        { HttpHeaderIfModifiedSince, "If-Modified-Since" },
+        { HttpHeaderIfNoneMatch, "If-None-Match" },
+        { HttpHeaderIfRange, "If-Range" },
+        { HttpHeaderIfUnmodifiedSince, "If-Unmodified-Since" },
+        { HttpHeaderMaxForwards, "Max-Forwards" },
+        { HttpHeaderProxyAuthorization, "Proxy-Authorization" },
+        { HttpHeaderReferer, "Referer" },
+        { HttpHeaderRange, "Range" },
+        { HttpHeaderTe, "TE" },
+        { HttpHeaderTranslate, "Translate" },
+        { HttpHeaderUserAgent, "User-Agent" }
+    };
+
+    outHeaders.clear();
+    for (const auto& def : kKnownRequestHeaders) {
+        std::string val = ExtractKnownRequestHeader(pRequest, def.id);
+        if (!val.empty()) {
+            outHeaders.emplace_back(def.name, std::move(val));
+        }
+    }
+
+    if (pRequest->Headers.pUnknownHeaders != nullptr) {
+        for (USHORT i = 0; i < pRequest->Headers.UnknownHeaderCount; ++i) {
+            const auto& u = pRequest->Headers.pUnknownHeaders[i];
+            if (u.pName != nullptr && u.NameLength > 0) {
+                std::string name(u.pName, u.NameLength);
+                std::string val = (u.pRawValue != nullptr && u.RawValueLength > 0)
+                    ? std::string(u.pRawValue, u.RawValueLength)
+                    : std::string();
+                outHeaders.emplace_back(std::move(name), std::move(val));
+            }
+        }
+    }
+}
+
+bool TryMapKnownResponseHeader(const std::string& name, HTTP_HEADER_ID& outId) noexcept {
+    if (AsciiEqualsIgnoreCase(name, "Cache-Control")) { outId = HttpHeaderCacheControl; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Connection")) { outId = HttpHeaderConnection; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Pragma")) { outId = HttpHeaderPragma; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Allow")) { outId = HttpHeaderAllow; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Content-Type")) { outId = HttpHeaderContentType; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Content-Encoding")) { outId = HttpHeaderContentEncoding; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Content-Language")) { outId = HttpHeaderContentLanguage; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Content-Location")) { outId = HttpHeaderContentLocation; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Expires")) { outId = HttpHeaderExpires; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Last-Modified")) { outId = HttpHeaderLastModified; return true; }
+    if (AsciiEqualsIgnoreCase(name, "ETag")) { outId = HttpHeaderEtag; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Location")) { outId = HttpHeaderLocation; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Vary")) { outId = HttpHeaderVary; return true; }
+    if (AsciiEqualsIgnoreCase(name, "Server")) { outId = HttpHeaderServer; return true; }
+    if (AsciiEqualsIgnoreCase(name, "WWW-Authenticate")) { outId = HttpHeaderWwwAuthenticate; return true; }
+    return false;
+}
+
+HeaderList MergeResponseHeaders(const HeaderList& defaults, const HeaderList& overrides) {
+    HeaderList merged = defaults;
+    for (const auto& kv : overrides) {
+        bool found = false;
+        for (auto it = merged.begin(); it != merged.end(); ++it) {
+            if (AsciiEqualsIgnoreCase(it->first, kv.first)) {
+                found = true;
+                if (kv.second.empty()) {
+                    merged.erase(it);
+                } else {
+                    it->second = kv.second;
+                }
+                break;
+            }
+        }
+        if (!found && !kv.second.empty()) {
+            merged.push_back(kv);
+        }
+    }
+    return merged;
+}
+
+void ApplyResponseHeaders(
+    HTTP_RESPONSE& response,
+    const HeaderList& mergedHeaders,
+    std::vector<HTTP_UNKNOWN_HEADER>& unknownHeaders
+) {
+    unknownHeaders.clear();
+    unknownHeaders.reserve(mergedHeaders.size());
+
+    for (const auto& kv : mergedHeaders) {
+        if (kv.first.empty() || kv.second.empty()) {
+            continue;
+        }
+        // Content-Length is always computed from the actual payload size.
+        if (AsciiEqualsIgnoreCase(kv.first, "Content-Length")) {
+            continue;
+        }
+        HTTP_HEADER_ID knownId{};
+        if (TryMapKnownResponseHeader(kv.first, knownId)) {
+            response.Headers.KnownHeaders[knownId].pRawValue = kv.second.c_str();
+            response.Headers.KnownHeaders[knownId].RawValueLength = static_cast<USHORT>(kv.second.size());
+        } else {
+            HTTP_UNKNOWN_HEADER uh{};
+            uh.pName = kv.first.c_str();
+            uh.NameLength = static_cast<USHORT>(kv.first.size());
+            uh.pRawValue = kv.second.c_str();
+            uh.RawValueLength = static_cast<USHORT>(kv.second.size());
+            unknownHeaders.push_back(uh);
+        }
+    }
+
+    if (!unknownHeaders.empty()) {
+        response.Headers.UnknownHeaderCount = static_cast<USHORT>(unknownHeaders.size());
+        response.Headers.pUnknownHeaders = unknownHeaders.data();
+    }
+}
+
 const VARIANT* GetLogicalArg(const DISPPARAMS* pDispParams, UINT logicalIndex) noexcept {
     if (pDispParams == nullptr || logicalIndex >= pDispParams->cArgs) {
         return nullptr;
@@ -131,6 +332,14 @@ HRESULT SetException(EXCEPINFO* pExcepInfo, const std::wstring& message, ULONG w
 }
 
 } // namespace
+
+HttpServerCore::HttpServerCore()
+    : defaultHeaders_{
+          { "X-Content-Type-Options", "nosniff" },
+          { "X-Frame-Options", "SAMEORIGIN" },
+          { "Referrer-Policy", "no-referrer" },
+          { "Cache-Control", "no-store" }
+      } {}
 
 HttpServerCore::~HttpServerCore() {
     Stop();
@@ -305,6 +514,36 @@ ULONG HttpServerCore::GetLastErrorCode() const noexcept {
     return lastError_.load(std::memory_order_acquire);
 }
 
+bool HttpServerCore::SetDefaultHeader(const std::string& name, const std::string& value) {
+    if (!IsValidHeaderName(name) || !IsValidHeaderValue(value)) {
+        return false;
+    }
+    if (AsciiEqualsIgnoreCase(name, "Content-Length")) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> cfgLock(configMutex_);
+    for (auto it = defaultHeaders_.begin(); it != defaultHeaders_.end(); ++it) {
+        if (AsciiEqualsIgnoreCase(it->first, name)) {
+            if (value.empty()) {
+                defaultHeaders_.erase(it);
+            } else {
+                it->second = value;
+            }
+            return true;
+        }
+    }
+    if (!value.empty()) {
+        defaultHeaders_.emplace_back(name, value);
+    }
+    return true;
+}
+
+HeaderList HttpServerCore::GetDefaultHeadersSnapshot() const {
+    std::lock_guard<std::mutex> cfgLock(configMutex_);
+    return defaultHeaders_;
+}
+
 bool HttpServerCore::NextRequest(int timeoutMs, ReceivedRequest& outRequest) {
     std::unique_lock<std::mutex> lock(queueMutex_);
 
@@ -332,11 +571,12 @@ bool HttpServerCore::NextRequest(int timeoutMs, ReceivedRequest& outRequest) {
     return true;
 }
 
-bool HttpServerCore::SendTextResponse(
+bool HttpServerCore::SendBytesResponse(
     HTTP_REQUEST_ID requestId,
     USHORT statusCode,
-    const std::string& bodyUtf8,
+    const std::string& bodyBytes,
     const std::string& contentType,
+    const HeaderList& extraHeaders,
     const std::string& allowHeader
 ) {
     std::shared_lock<std::shared_mutex> ioLock(ioMutex_);
@@ -345,12 +585,17 @@ bool HttpServerCore::SendTextResponse(
     }
 
     const char* reason = GetReasonPhrase(statusCode);
-    const std::string contentLengthStr = std::to_string(bodyUtf8.size());
+    const std::string contentLengthStr = std::to_string(bodyBytes.size());
+
+    HeaderList mergedHeaders = MergeResponseHeaders(GetDefaultHeadersSnapshot(), extraHeaders);
+    std::vector<HTTP_UNKNOWN_HEADER> unknownHeaders;
 
     HTTP_RESPONSE response{};
     response.StatusCode = statusCode;
     response.pReason = reason;
     response.ReasonLength = static_cast<USHORT>(std::strlen(reason));
+
+    ApplyResponseHeaders(response, mergedHeaders, unknownHeaders);
 
     if (!contentType.empty()) {
         response.Headers.KnownHeaders[HttpHeaderContentType].pRawValue = contentType.c_str();
@@ -369,10 +614,10 @@ bool HttpServerCore::SendTextResponse(
     }
 
     HTTP_DATA_CHUNK dataChunk{};
-    if (!bodyUtf8.empty() && statusCode != 204 && statusCode != 304) {
+    if (!bodyBytes.empty() && statusCode != 204 && statusCode != 304) {
         dataChunk.DataChunkType = HttpDataChunkFromMemory;
-        dataChunk.FromMemory.pBuffer = const_cast<char*>(bodyUtf8.data());
-        dataChunk.FromMemory.BufferLength = static_cast<ULONG>(bodyUtf8.size());
+        dataChunk.FromMemory.pBuffer = const_cast<char*>(bodyBytes.data());
+        dataChunk.FromMemory.BufferLength = static_cast<ULONG>(bodyBytes.size());
         response.EntityChunkCount = 1;
         response.pEntityChunks = &dataChunk;
     }
@@ -398,10 +643,22 @@ bool HttpServerCore::SendTextResponse(
     return true;
 }
 
+bool HttpServerCore::SendTextResponse(
+    HTTP_REQUEST_ID requestId,
+    USHORT statusCode,
+    const std::string& bodyUtf8,
+    const std::string& contentType,
+    const HeaderList& extraHeaders,
+    const std::string& allowHeader
+) {
+    return SendBytesResponse(requestId, statusCode, bodyUtf8, contentType, extraHeaders, allowHeader);
+}
+
 bool HttpServerCore::SendFileResponse(
     HTTP_REQUEST_ID requestId,
     const std::wstring& filePath,
-    const std::string& explicitContentType
+    const std::string& explicitContentType,
+    const HeaderList& extraHeaders
 ) {
     std::shared_lock<std::shared_mutex> ioLock(ioMutex_);
     if (!running_.load(std::memory_order_acquire) || hReqQueue_ == nullptr) {
@@ -433,10 +690,15 @@ bool HttpServerCore::SendFileResponse(
     const std::string contentLengthStr = std::to_string(fileSize.QuadPart);
     const char* reason = GetReasonPhrase(200);
 
+    HeaderList mergedHeaders = MergeResponseHeaders(GetDefaultHeadersSnapshot(), extraHeaders);
+    std::vector<HTTP_UNKNOWN_HEADER> unknownHeaders;
+
     HTTP_RESPONSE response{};
     response.StatusCode = 200;
     response.pReason = reason;
     response.ReasonLength = static_cast<USHORT>(std::strlen(reason));
+
+    ApplyResponseHeaders(response, mergedHeaders, unknownHeaders);
 
     response.Headers.KnownHeaders[HttpHeaderContentType].pRawValue = mime.c_str();
     response.Headers.KnownHeaders[HttpHeaderContentType].RawValueLength =
@@ -530,6 +792,7 @@ void HttpServerCore::HandleIncomingRequest(PHTTP_REQUEST pRequest) {
             405,
             "Method Not Allowed",
             "text/plain; charset=utf-8",
+            {},
             "GET, POST"
         );
         return;
@@ -557,12 +820,6 @@ void HttpServerCore::HandleIncomingRequest(PHTTP_REQUEST pRequest) {
         if (!query.empty() && query.front() == L'?') {
             query.erase(query.begin());
         }
-    }
-
-    std::wstring contentType;
-    const auto& ctHeader = pRequest->Headers.KnownHeaders[HttpHeaderContentType];
-    if (ctHeader.pRawValue != nullptr && ctHeader.RawValueLength > 0) {
-        contentType = Utf8ToUtf16(std::string(ctHeader.pRawValue, ctHeader.RawValueLength));
     }
 
     // Automatic kernel-mode static file serving for GET when StaticRoot is configured.
@@ -593,7 +850,19 @@ void HttpServerCore::HandleIncomingRequest(PHTTP_REQUEST pRequest) {
     req.path = std::move(absPath);
     req.query = std::move(query);
     req.rawUrl = Utf8ToUtf16(rawUrl);
-    req.contentType = std::move(contentType);
+    req.contentType = Utf8ToUtf16(ExtractKnownRequestHeader(pRequest, HttpHeaderContentType));
+    req.host = Utf8ToUtf16(ExtractKnownRequestHeader(pRequest, HttpHeaderHost));
+    req.referer = Utf8ToUtf16(ExtractKnownRequestHeader(pRequest, HttpHeaderReferer));
+    req.userAgent = Utf8ToUtf16(ExtractKnownRequestHeader(pRequest, HttpHeaderUserAgent));
+    req.remoteAddress = FormatRemoteAddress(pRequest->Address.pRemoteAddress);
+
+    CollectAllRequestHeaders(pRequest, req.headers);
+    for (const auto& kv : req.headers) {
+        if (AsciiEqualsIgnoreCase(kv.first, "Origin")) {
+            req.origin = Utf8ToUtf16(kv.second);
+            break;
+        }
+    }
 
     if (pRequest->Verb == HttpVerbPOST) {
         // Collect any pre-populated memory chunks first.
@@ -755,7 +1024,8 @@ HRESULT STDMETHODCALLTYPE HttpServerObject::GetIDsOfNames(
         { L"StaticRoot", kDispIdStaticRoot },
         { L"IsRunning", kDispIdIsRunning },
         { L"UrlPrefix", kDispIdUrlPrefix },
-        { L"LastError", kDispIdLastError }
+        { L"LastError", kDispIdLastError },
+        { L"SetDefaultHeader", kDispIdSetDefaultHeader }
     };
 
     HRESULT hr = S_OK;
@@ -928,6 +1198,37 @@ HRESULT STDMETHODCALLTYPE HttpServerObject::Invoke(
             if (pVarResult != nullptr) {
                 pVarResult->vt = VT_I4;
                 pVarResult->lVal = static_cast<LONG>(core_->GetLastErrorCode());
+            }
+            return S_OK;
+        }
+
+        case kDispIdSetDefaultHeader: {
+            if ((wFlags & DISPATCH_METHOD) == 0) {
+                return DISP_E_MEMBERNOTFOUND;
+            }
+            const VARIANT* nameArg = GetLogicalArg(pDispParams, 0);
+            const VARIANT* valArg = GetLogicalArg(pDispParams, 1);
+            if (IsMissingArg(nameArg)) {
+                return DISP_E_BADPARAMCOUNT;
+            }
+            std::wstring nameWide;
+            HRESULT hr = VariantToWString(*nameArg, nameWide);
+            if (FAILED(hr)) {
+                if (puArgErr != nullptr) *puArgErr = 0;
+                return DISP_E_TYPEMISMATCH;
+            }
+            std::wstring valWide;
+            if (!IsMissingArg(valArg)) {
+                hr = VariantToWString(*valArg, valWide);
+                if (FAILED(hr)) {
+                    if (puArgErr != nullptr) *puArgErr = 1;
+                    return DISP_E_TYPEMISMATCH;
+                }
+            }
+            const bool ok = core_->SetDefaultHeader(Utf16ToUtf8(nameWide), Utf16ToUtf8(valWide));
+            if (pVarResult != nullptr) {
+                pVarResult->vt = VT_BOOL;
+                pVarResult->boolVal = ok ? VARIANT_TRUE : VARIANT_FALSE;
             }
             return S_OK;
         }

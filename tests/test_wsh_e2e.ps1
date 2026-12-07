@@ -100,7 +100,30 @@ function Invoke-HttpSuite {
         $rInfo = Invoke-WebRequest -Uri "$BaseUrl/info?user=jscript&mode=min" -UseBasicParsing
         Assert-Condition ($rInfo.StatusCode -eq 200) "[$Label] GET /info expected 200"
         Assert-Condition ($rInfo.Content -eq "method=GET;path=/info;query=user=jscript&mode=min") "[$Label] Unexpected GET /info body: $($rInfo.Content)"
-        Write-Host "[PASS] [$Label] GET /info?user=jscript&mode=min -> $($rInfo.Content)"
+        Assert-Condition ((Get-HeaderString $rInfo "X-Content-Type-Options") -eq "nosniff") "[$Label] Missing X-Content-Type-Options: nosniff"
+        Assert-Condition ((Get-HeaderString $rInfo "X-Frame-Options") -eq "SAMEORIGIN") "[$Label] Missing X-Frame-Options: SAMEORIGIN"
+        Assert-Condition ((Get-HeaderString $rInfo "Referrer-Policy") -eq "no-referrer") "[$Label] Missing Referrer-Policy: no-referrer"
+        Assert-Condition ((Get-HeaderString $rInfo "Cache-Control") -eq "no-store") "[$Label] Missing Cache-Control: no-store"
+        Write-Host "[PASS] [$Label] GET /info?user=jscript&mode=min + security headers verified"
+
+        $hdrReq = @{
+            "Origin"   = "https://wsh.example.test"
+            "Referer"  = "https://wsh.example.test/index"
+            "X-Custom" = "hdr-ok"
+        }
+        $rHeaders = Invoke-WebRequest -Uri "$BaseUrl/headers" -Headers $hdrReq -UseBasicParsing
+        Assert-Condition ($rHeaders.StatusCode -eq 200) "[$Label] GET /headers expected 200"
+        Assert-Condition ($rHeaders.Content -eq "host=127.0.0.1:${Port};origin=https://wsh.example.test;referer=https://wsh.example.test/index;remote=127.0.0.1;xcustom=hdr-ok") "[$Label] Unexpected /headers body: $($rHeaders.Content)"
+        Write-Host "[PASS] [$Label] Request Host/Origin/Referer/RemoteAddress/GetHeader verified"
+
+        $rBin = Invoke-WebRequest -Uri "$BaseUrl/binary" -UseBasicParsing
+        $binBytes = $rBin.RawContentStream.ToArray()
+        Assert-Condition ($rBin.StatusCode -eq 200) "[$Label] GET /binary expected 200"
+        Assert-Condition ((Get-HeaderString $rBin "Content-Type") -eq "image/png") "[$Label] GET /binary expected image/png"
+        Assert-Condition ((Get-HeaderString $rBin "X-Custom-Resp") -eq "bin-ok") "[$Label] GET /binary missing X-Custom-Resp"
+        Assert-Condition ((Get-HeaderString $rBin "X-Content-Type-Options") -eq "nosniff") "[$Label] GET /binary missing nosniff"
+        Assert-Condition ($binBytes.Length -eq 8 -and $binBytes[0] -eq 0x89 -and $binBytes[1] -eq 0x50 -and $binBytes[2] -eq 0x4E -and $binBytes[3] -eq 0x47 -and $binBytes[4] -eq 0x0D -and $binBytes[5] -eq 0x0A -and $binBytes[6] -eq 0x1A -and $binBytes[7] -eq 0x0A) "[$Label] GET /binary PNG bytes mismatch"
+        Write-Host "[PASS] [$Label] SendBase64 arbitrary binary bytes (8-byte PNG signature) + custom/security headers verified"
 
         $cnTest = "$([char]0x4E2D)$([char]0x6587)$([char]0x6D4B)$([char]0x8BD5)"
         $postText = "Hello from WSH POST $cnTest 123"
@@ -114,6 +137,7 @@ function Invoke-HttpSuite {
         $rIndex = Invoke-WebRequest -Uri "$BaseUrl/" -UseBasicParsing
         Assert-Condition ($rIndex.StatusCode -eq 200) "[$Label] GET / expected 200"
         Assert-Condition ((Get-HeaderString $rIndex "Content-Type") -like "text/html*") "[$Label] GET / expected text/html"
+        Assert-Condition ((Get-HeaderString $rIndex "X-Content-Type-Options") -eq "nosniff") "[$Label] Static GET / missing nosniff"
         Assert-Condition ($rIndex.Content -like "*WSH HTTP.sys Prototype*") "[$Label] GET / missing expected HTML content"
 
         $rHello = Invoke-WebRequest -Uri "$BaseUrl/hello.txt" -UseBasicParsing

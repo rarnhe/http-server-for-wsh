@@ -148,6 +148,144 @@ std::wstring Utf8ToUtf16(const std::string& input) {
     return out;
 }
 
+bool Base64Decode(const std::string& input, std::string& outBytes) {
+    outBytes.clear();
+
+    auto decodeChar = [](unsigned char c) noexcept -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return 26 + (c - 'a');
+        if (c >= '0' && c <= '9') return 52 + (c - '0');
+        if (c == '+' || c == '-') return 62;
+        if (c == '/' || c == '_') return 63;
+        return -1;
+    };
+
+    std::string cleaned;
+    cleaned.reserve(input.size());
+    bool seenPadding = false;
+    int paddingCount = 0;
+
+    for (unsigned char c : input) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            continue;
+        }
+        if (c == '=') {
+            seenPadding = true;
+            ++paddingCount;
+            if (paddingCount > 2) {
+                return false;
+            }
+            cleaned.push_back('=');
+            continue;
+        }
+        if (seenPadding) {
+            return false;
+        }
+        if (decodeChar(c) < 0) {
+            return false;
+        }
+        cleaned.push_back(static_cast<char>(c));
+    }
+
+    if (cleaned.empty()) {
+        return true;
+    }
+
+    if (paddingCount > 0 && (cleaned.size() % 4) != 0) {
+        return false;
+    }
+    if ((cleaned.size() % 4) == 1) {
+        return false;
+    }
+
+    outBytes.reserve((cleaned.size() * 3) / 4);
+
+    size_t i = 0;
+    while (i < cleaned.size()) {
+        const size_t rem = cleaned.size() - i;
+        const int v0 = decodeChar(static_cast<unsigned char>(cleaned[i]));
+        const int v1 = decodeChar(static_cast<unsigned char>(cleaned[i + 1]));
+        if (v0 < 0 || v1 < 0) {
+            outBytes.clear();
+            return false;
+        }
+
+        if (rem == 2 || (rem >= 4 && cleaned[i + 2] == '=' && cleaned[i + 3] == '=')) {
+            outBytes.push_back(static_cast<char>((v0 << 2) | (v1 >> 4)));
+            break;
+        }
+
+        const int v2 = decodeChar(static_cast<unsigned char>(cleaned[i + 2]));
+        if (v2 < 0) {
+            outBytes.clear();
+            return false;
+        }
+
+        if (rem == 3 || (rem >= 4 && cleaned[i + 3] == '=')) {
+            outBytes.push_back(static_cast<char>((v0 << 2) | (v1 >> 4)));
+            outBytes.push_back(static_cast<char>(((v1 & 0x0F) << 4) | (v2 >> 2)));
+            break;
+        }
+
+        const int v3 = decodeChar(static_cast<unsigned char>(cleaned[i + 3]));
+        if (v3 < 0) {
+            outBytes.clear();
+            return false;
+        }
+
+        outBytes.push_back(static_cast<char>((v0 << 2) | (v1 >> 4)));
+        outBytes.push_back(static_cast<char>(((v1 & 0x0F) << 4) | (v2 >> 2)));
+        outBytes.push_back(static_cast<char>(((v2 & 0x03) << 6) | v3));
+        i += 4;
+    }
+
+    return true;
+}
+
+bool IsValidHeaderName(const std::string& name) noexcept {
+    if (name.empty()) {
+        return false;
+    }
+    for (unsigned char c : name) {
+        // RFC 7230 token characters (tchar)
+        const bool isAlpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        const bool isDigit = (c >= '0' && c <= '9');
+        const bool isSymbol =
+            c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' ||
+            c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' ||
+            c == '`' || c == '|' || c == '~';
+        if (!isAlpha && !isDigit && !isSymbol) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool IsValidHeaderValue(const std::string& value) noexcept {
+    for (unsigned char c : value) {
+        if (c == '\r' || c == '\n' || c == '\0') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AsciiEqualsIgnoreCase(const std::string& a, const std::string& b) noexcept {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+        unsigned char ca = static_cast<unsigned char>(a[i]);
+        unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+        if (ca != cb) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::wstring NormalizeDirectoryPath(const std::wstring& dirPath) {
     if (dirPath.empty()) {
         return {};

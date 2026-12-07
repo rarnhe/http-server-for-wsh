@@ -39,6 +39,17 @@ while (server.IsRunning) {
     } else if (req.Method == "GET" && req.Path == "/info") {
         var info = "method=" + req.Method + ";path=" + req.Path + ";query=" + req.Query;
         req.SendText(200, info, "text/plain; charset=utf-8");
+    } else if (req.Method == "GET" && req.Path == "/headers") {
+        var hdrInfo = "host=" + req.Host
+            + ";origin=" + req.Origin
+            + ";referer=" + req.Referer
+            + ";remote=" + req.RemoteAddress
+            + ";xcustom=" + req.GetHeader("X-Custom");
+        req.SendText(200, hdrInfo, "text/plain; charset=utf-8");
+    } else if (req.Method == "GET" && req.Path == "/binary") {
+        req.SetHeader("X-Custom-Resp", "bin-ok");
+        // 8-byte PNG signature: 89 50 4E 47 0D 0A 1A 0A
+        req.SendBase64(200, "iVBORw0KGgo=", "image/png");
     } else if (req.Method == "GET" && req.Path == "/explicit") {
         if (!req.SendFile("hello.txt")) {
             req.SendText(404, "File Not Found", "text/plain; charset=utf-8");

@@ -151,7 +151,16 @@ HRESULT STDMETHODCALLTYPE HttpRequestObject::GetIDsOfNames(
         { L"BodyLength", kDispIdBodyLength },
         { L"Responded", kDispIdResponded },
         { L"SendText", kDispIdSendText },
-        { L"SendFile", kDispIdSendFile }
+        { L"SendFile", kDispIdSendFile },
+        { L"Host", kDispIdHost },
+        { L"Origin", kDispIdOrigin },
+        { L"Referer", kDispIdReferer },
+        { L"UserAgent", kDispIdUserAgent },
+        { L"RemoteAddress", kDispIdRemoteAddress },
+        { L"Headers", kDispIdHeaders },
+        { L"GetHeader", kDispIdGetHeader },
+        { L"SetHeader", kDispIdSetHeader },
+        { L"SendBase64", kDispIdSendBase64 }
     };
 
     HRESULT hr = S_OK;
@@ -207,6 +216,118 @@ HRESULT STDMETHODCALLTYPE HttpRequestObject::Invoke(
         case kDispIdContentType:
             SetBstrResult(pVarResult, request_.contentType);
             return S_OK;
+
+        case kDispIdHost:
+            SetBstrResult(pVarResult, request_.host);
+            return S_OK;
+
+        case kDispIdOrigin:
+            SetBstrResult(pVarResult, request_.origin);
+            return S_OK;
+
+        case kDispIdReferer:
+            SetBstrResult(pVarResult, request_.referer);
+            return S_OK;
+
+        case kDispIdUserAgent:
+            SetBstrResult(pVarResult, request_.userAgent);
+            return S_OK;
+
+        case kDispIdRemoteAddress:
+            SetBstrResult(pVarResult, request_.remoteAddress);
+            return S_OK;
+
+        case kDispIdHeaders: {
+            std::string formatted;
+            for (const auto& kv : request_.headers) {
+                formatted += kv.first;
+                formatted += ": ";
+                formatted += kv.second;
+                formatted += "\r\n";
+            }
+            SetBstrResult(pVarResult, Utf8ToUtf16(formatted));
+            return S_OK;
+        }
+
+        case kDispIdGetHeader: {
+            if ((wFlags & DISPATCH_METHOD) == 0) {
+                return DISP_E_MEMBERNOTFOUND;
+            }
+            const VARIANT* nameArg = GetLogicalArg(pDispParams, 0);
+            if (IsMissingArg(nameArg)) {
+                return DISP_E_BADPARAMCOUNT;
+            }
+            std::wstring nameWide;
+            HRESULT hr = VariantToWString(*nameArg, nameWide);
+            if (FAILED(hr)) {
+                if (puArgErr != nullptr) *puArgErr = 0;
+                return DISP_E_TYPEMISMATCH;
+            }
+            const std::string target = Utf16ToUtf8(nameWide);
+            std::string foundValue;
+            for (const auto& kv : request_.headers) {
+                if (AsciiEqualsIgnoreCase(kv.first, target)) {
+                    if (!foundValue.empty()) {
+                        foundValue += ", ";
+                    }
+                    foundValue += kv.second;
+                }
+            }
+            SetBstrResult(pVarResult, Utf8ToUtf16(foundValue));
+            return S_OK;
+        }
+
+        case kDispIdSetHeader: {
+            if ((wFlags & DISPATCH_METHOD) == 0) {
+                return DISP_E_MEMBERNOTFOUND;
+            }
+            const VARIANT* nameArg = GetLogicalArg(pDispParams, 0);
+            const VARIANT* valArg = GetLogicalArg(pDispParams, 1);
+            if (IsMissingArg(nameArg)) {
+                return DISP_E_BADPARAMCOUNT;
+            }
+            std::wstring nameWide;
+            HRESULT hr = VariantToWString(*nameArg, nameWide);
+            if (FAILED(hr)) {
+                if (puArgErr != nullptr) *puArgErr = 0;
+                return DISP_E_TYPEMISMATCH;
+            }
+            std::wstring valWide;
+            if (!IsMissingArg(valArg)) {
+                hr = VariantToWString(*valArg, valWide);
+                if (FAILED(hr)) {
+                    if (puArgErr != nullptr) *puArgErr = 1;
+                    return DISP_E_TYPEMISMATCH;
+                }
+            }
+
+            const std::string nameUtf8 = Utf16ToUtf8(nameWide);
+            const std::string valUtf8 = Utf16ToUtf8(valWide);
+            bool ok = false;
+            if (!responded_.load(std::memory_order_acquire) &&
+                IsValidHeaderName(nameUtf8) &&
+                IsValidHeaderValue(valUtf8) &&
+                !AsciiEqualsIgnoreCase(nameUtf8, "Content-Length")) {
+                bool updated = false;
+                for (auto& kv : responseHeaders_) {
+                    if (AsciiEqualsIgnoreCase(kv.first, nameUtf8)) {
+                        kv.second = valUtf8;
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated) {
+                    responseHeaders_.emplace_back(nameUtf8, valUtf8);
+                }
+                ok = true;
+            }
+
+            if (pVarResult != nullptr) {
+                pVarResult->vt = VT_BOOL;
+                pVarResult->boolVal = ok ? VARIANT_TRUE : VARIANT_FALSE;
+            }
+            return S_OK;
+        }
 
         case kDispIdBody: {
             const std::wstring bodyWide = Utf8ToUtf16(request_.bodyBytes);
@@ -274,8 +395,72 @@ HRESULT STDMETHODCALLTYPE HttpRequestObject::Invoke(
                     request_.requestId,
                     static_cast<USHORT>(statusCode),
                     Utf16ToUtf8(bodyWide),
-                    contentType
+                    contentType,
+                    responseHeaders_
                 );
+            }
+
+            if (pVarResult != nullptr) {
+                pVarResult->vt = VT_BOOL;
+                pVarResult->boolVal = ok ? VARIANT_TRUE : VARIANT_FALSE;
+            }
+            return S_OK;
+        }
+
+        case kDispIdSendBase64: {
+            if ((wFlags & DISPATCH_METHOD) == 0) {
+                return DISP_E_MEMBERNOTFOUND;
+            }
+            const VARIANT* statusArg = GetLogicalArg(pDispParams, 0);
+            const VARIANT* b64Arg = GetLogicalArg(pDispParams, 1);
+            const VARIANT* ctArg = GetLogicalArg(pDispParams, 2);
+            if (IsMissingArg(statusArg)) {
+                return DISP_E_BADPARAMCOUNT;
+            }
+
+            LONG statusCode = 200;
+            HRESULT hr = VariantToLong(*statusArg, statusCode);
+            if (FAILED(hr) || statusCode < 100 || statusCode > 599) {
+                if (puArgErr != nullptr) *puArgErr = 0;
+                return DISP_E_TYPEMISMATCH;
+            }
+
+            std::wstring b64Wide;
+            if (!IsMissingArg(b64Arg)) {
+                hr = VariantToWString(*b64Arg, b64Wide);
+                if (FAILED(hr)) {
+                    if (puArgErr != nullptr) *puArgErr = 1;
+                    return DISP_E_TYPEMISMATCH;
+                }
+            }
+
+            std::string contentType = "application/octet-stream";
+            if (!IsMissingArg(ctArg)) {
+                std::wstring ctWide;
+                hr = VariantToWString(*ctArg, ctWide);
+                if (FAILED(hr)) {
+                    if (puArgErr != nullptr) *puArgErr = 2;
+                    return DISP_E_TYPEMISMATCH;
+                }
+                if (!ctWide.empty()) {
+                    contentType = Utf16ToUtf8(ctWide);
+                }
+            }
+
+            bool ok = false;
+            if (!responded_.load(std::memory_order_acquire)) {
+                std::string rawBytes;
+                if (Base64Decode(Utf16ToUtf8(b64Wide), rawBytes)) {
+                    if (!responded_.exchange(true, std::memory_order_acq_rel)) {
+                        ok = core_->SendBytesResponse(
+                            request_.requestId,
+                            static_cast<USHORT>(statusCode),
+                            rawBytes,
+                            contentType,
+                            responseHeaders_
+                        );
+                    }
+                }
             }
 
             if (pVarResult != nullptr) {
@@ -322,7 +507,8 @@ HRESULT STDMETHODCALLTYPE HttpRequestObject::Invoke(
                         ok = core_->SendFileResponse(
                             request_.requestId,
                             resolvedPath,
-                            explicitContentType
+                            explicitContentType,
+                            responseHeaders_
                         );
                     }
                 }

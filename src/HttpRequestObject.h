@@ -50,12 +50,22 @@ private:
         kDispIdBodyLength = 7,
         kDispIdResponded = 8,
         kDispIdSendText = 9,
-        kDispIdSendFile = 10
+        kDispIdSendFile = 10,
+        kDispIdHost = 11,
+        kDispIdOrigin = 12,
+        kDispIdReferer = 13,
+        kDispIdUserAgent = 14,
+        kDispIdRemoteAddress = 15,
+        kDispIdHeaders = 16,
+        kDispIdGetHeader = 17,
+        kDispIdSetHeader = 18,
+        kDispIdSendBase64 = 19
     };
 
     std::atomic<ULONG> refCount_{ 1 };
     std::shared_ptr<HttpServerCore> core_;
     ReceivedRequest request_;
+    HeaderList responseHeaders_;
     std::atomic<bool> responded_{ false };
 };
 
