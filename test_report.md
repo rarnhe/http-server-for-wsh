@@ -4,24 +4,26 @@
 
 | Verification Track | Status | Details |
 |---|---|---|
-| **GitHub Actions CI (`windows-latest`)** | **PASS** | Workflow `Build and Verify WSH HTTP.sys COM DLL`, Run [`47757899617`](https://github.com/rarnhe/http-server-for-wsh/actions/runs/47757899617) (commit `3345126`, duration `58s`) |
-| **CMake + Visual Studio DLL Build** | **PASS** | `WshHttpServer.dll` (x64 Release, static CRT `/MT`, 0 warnings at `/W4`) + `WshHttpServer.manifest`, uploaded as artifact `WshHttpServer-win-x64` (`101,303` bytes zipped) |
-| **COM DLL Export Table (`dumpbin /exports`)** | **PASS** | Verified all 4 COM entry points exported (`DllCanUnloadNow`, `DllGetClassObject`, `DllRegisterServer`, `DllUnregisterServer`) + SxS manifest generated beside DLL |
-| **C++ COM + HTTP.sys Integration (`CTest`)** | **PASS** | `9 / 9` test cases passed (`100% tests passed`) |
-| **WSH JScript Registration-Free COM E2E (`Microsoft.Windows.ActCtx`)** | **PASS** | Verified clean registry (unregistered), then `GET`, `POST` UTF-8, static files, `404`/`403`/`405`, and `Stop()` all passed with **zero `regsvr32`** |
-| **WSH JScript Registered COM E2E (`regsvr32`)** | **PASS** | `regsvr32 /s`, `GET`, `POST` UTF-8, static files, `404`/`403`/`405`, `Stop()`, `regsvr32 /u /s`, and clean registry check all passed |
+| **GitHub Actions CI (`windows-latest` MSVC + MinGW-w64)** | **PASS** | Workflow `Build and Verify WSH HTTP.sys COM DLL`, Run [`47769553334`](https://github.com/rarnhe/http-server-for-wsh/actions/runs/47769553334) (Visual Studio 51s + MinGW-w64 31s) |
+| **CMake + Visual Studio DLL Build** | **PASS** | `WshHttpServer.dll` (x64 Release, static CRT `/MT`, 0 warnings at `/W4`) + `WshHttpServer.manifest`, uploaded as artifact `WshHttpServer-win-x64-msvc` |
+| **CMake + MinGW-w64 DLL Build (`scripts\build_mingw.bat`)** | **PASS** | `WshHttpServer.dll`, `WshHttpServer.manifest`, `test_http_server.exe` (x64 Release, `-static`, zero external MinGW runtime DLL deps via `objdump`), committed into `build-mingw/` and uploaded as `WshHttpServer-win-x64-mingw` |
+| **COM DLL Export Table (`dumpbin` / `objdump`)** | **PASS** | Verified all 4 COM entry points exported (`DllCanUnloadNow`, `DllGetClassObject`, `DllRegisterServer`, `DllUnregisterServer`) + SxS manifest generated beside DLL |
+| **C++ COM + HTTP.sys Integration (`CTest`)** | **PASS** | `9 / 9` test cases passed on both MSVC and MinGW-w64 (`100% tests passed`) |
+| **WSH JScript Registration-Free COM E2E (`Microsoft.Windows.ActCtx`)** | **PASS** | Verified clean registry (unregistered), then `GET`, `POST` UTF-8, static files, `404`/`403`/`405`, and `Stop()` all passed with **zero `regsvr32`** (both MSVC and MinGW-w64 DLLs) |
+| **WSH JScript Registered COM E2E (`regsvr32`)** | **PASS** | `regsvr32 /s`, `GET`, `POST` UTF-8, static files, `404`/`403`/`405`, `Stop()`, `regsvr32 /u /s`, and clean registry check all passed (both MSVC and MinGW-w64 DLLs) |
 
 ---
 
 ## 2. Build Environment & Artifact Verification
 
 - **Runner**: GitHub Actions `windows-latest`
-- **CMake Generator**: `Visual Studio 18 2026` (`cmake -S . -B build -A x64`)
-- **Compiler**: `MSVC 19.52.37029.0` (`/W4 /utf-8 /EHsc`, C++17, static runtime `/MT` in Release, **0 warnings**)
-- **Output Artifacts**:
-  - `build\Release\WshHttpServer.dll` (COM ProgID: `WshHttpServer.Server`, CLSID: `{7A4C2E91-5B8D-4F13-9C24-6E8A1D3F5B02}`)
-  - `build\Release\WshHttpServer.manifest` (Side-by-Side Registration-Free COM manifest, `processorArchitecture="amd64"`)
-- **GitHub Actions Artifact**: `WshHttpServer-win-x64` (Artifact ID `16032467458`, `101,303` bytes, SHA-256 `79ee95beba8a5d738e4de2c5c02e151124cfeb14c00e55c9022abf171eee2109`)
+- **Visual Studio Toolchain**: `Visual Studio 18 2026`, `MSVC 19.52.37029.0` (`/W4 /utf-8 /EHsc`, C++17, static runtime `/MT` in Release, **0 warnings**)
+- **MinGW-w64 Toolchain**: `MinGW Makefiles` via `scripts\build_mingw.bat` (`-std=c++17 -static -Wl,--kill-at`, zero external `libstdc++`/`libgcc`/`libwinpthread` DLL dependencies)
+- **Committed Prebuilt MinGW Artifacts (`build-mingw/`, from CI Run `47769553334`)**:
+  - `build-mingw/WshHttpServer.dll` (`783,389` bytes, SHA-256 `10b70d0e21075e63913daf2d2f2224281c847b92345e87aef88296ed5d185f62`)
+  - `build-mingw/WshHttpServer.manifest` (`504` bytes, SHA-256 `2b10b82baf4dc0f49a4b7d44db9064ebc18543939373e7755be04d9bc97ab794`)
+  - `build-mingw/test_http_server.exe` (`2,695,872` bytes, SHA-256 `43f3a8df099b47d75c0b0b77470d8454d38a445aadfe7f4a3b813b79bd4da2e9`)
+- **COM Identity**: ProgID `WshHttpServer.Server`, CLSID `{7A4C2E91-5B8D-4F13-9C24-6E8A1D3F5B02}`
 
 ### Verified DLL Exports (`dumpbin /exports build\Release\WshHttpServer.dll`)
 
