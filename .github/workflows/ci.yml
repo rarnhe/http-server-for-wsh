@@ -82,6 +82,7 @@ jobs:
             (Split-Path (Get-Command g++).Source)
           }
           Write-Host "Using MinGW-w64 at: $mingwBin"
+          "MINGW_BIN=$mingwBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'sh.exe')) }) -join ';'
           $env:PATH = "$mingwBin;$cleanPath"
           & "$mingwBin\g++.exe" --version
@@ -98,12 +99,7 @@ jobs:
       - name: Verify MinGW DLL exports and runtime dependencies (objdump)
         shell: pwsh
         run: |
-          $mingwBin = if (Test-Path "C:\msys64\mingw64\bin\objdump.exe") {
-            "C:\msys64\mingw64\bin"
-          } else {
-            "C:\ProgramData\mingw64\mingw64\bin"
-          }
-          $out = & "$mingwBin\objdump.exe" -p build-mingw/WshHttpServer.dll
+          $out = & "$env:MINGW_BIN\objdump.exe" -p build-mingw/WshHttpServer.dll
           $dllDeps = $out | Select-String "DLL Name:"
           Write-Host "=== DLL Dependencies ==="
           $dllDeps | ForEach-Object { Write-Host $_.Line }
