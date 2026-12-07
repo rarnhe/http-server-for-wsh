@@ -122,11 +122,12 @@ jobs:
             -RegFreePort 18484 `
             -RegisteredPort 18585
 
-      - name: Upload MinGW COM DLL and SxS manifest artifacts
+      - name: Upload MinGW COM DLL, test executable, and SxS manifest artifacts
         uses: actions/upload-artifact@v4
         with:
           name: WshHttpServer-win-x64-mingw
           path: |
             build-mingw/WshHttpServer.dll
             build-mingw/WshHttpServer.manifest
+            build-mingw/test_http_server.exe
           if-no-files-found: error
