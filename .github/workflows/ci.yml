@@ -57,8 +57,85 @@ jobs:
       - name: Upload compiled COM DLL and SxS manifest artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: WshHttpServer-win-x64
+          name: WshHttpServer-win-x64-msvc
           path: |
             build/Release/WshHttpServer.dll
             build/Release/WshHttpServer.manifest
+          if-no-files-found: error
+
+  build-and-test-mingw:
+    name: MinGW-w64 + CMake (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure and Build with MinGW-w64 + CMake (Release)
+        shell: pwsh
+        run: |
+          $mingwBin = if (Test-Path "C:\msys64\mingw64\bin\g++.exe") {
+            "C:\msys64\mingw64\bin"
+          } elseif (Test-Path "C:\ProgramData\mingw64\mingw64\bin\g++.exe") {
+            "C:\ProgramData\mingw64\mingw64\bin"
+          } else {
+            (Split-Path (Get-Command g++).Source)
+          }
+          Write-Host "Using MinGW-w64 at: $mingwBin"
+          $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'sh.exe')) }) -join ';'
+          $env:PATH = "$mingwBin;$cleanPath"
+          & "$mingwBin\g++.exe" --version
+
+          cmake -S . -B build-mingw -G "MinGW Makefiles" `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CXX_COMPILER="$mingwBin/g++.exe" `
+            -DCMAKE_MAKE_PROGRAM="$mingwBin/mingw32-make.exe"
+          cmake --build build-mingw --parallel
+
+          if (-not (Test-Path "build-mingw\WshHttpServer.dll")) { throw "Missing WshHttpServer.dll" }
+          if (-not (Test-Path "build-mingw\WshHttpServer.manifest")) { throw "Missing WshHttpServer.manifest" }
+
+      - name: Verify MinGW DLL exports and runtime dependencies (objdump)
+        shell: pwsh
+        run: |
+          $mingwBin = if (Test-Path "C:\msys64\mingw64\bin\objdump.exe") {
+            "C:\msys64\mingw64\bin"
+          } else {
+            "C:\ProgramData\mingw64\mingw64\bin"
+          }
+          $out = & "$mingwBin\objdump.exe" -p build-mingw/WshHttpServer.dll
+          $dllDeps = $out | Select-String "DLL Name:"
+          Write-Host "=== DLL Dependencies ==="
+          $dllDeps | ForEach-Object { Write-Host $_.Line }
+          if ($dllDeps -match "libstdc\+\+|libgcc|libwinpthread") {
+            throw "Unexpected MinGW runtime DLL dependency found!"
+          }
+          foreach ($sym in @("DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer")) {
+            if (-not ($out | Select-String $sym)) {
+              throw "Missing COM export: $sym"
+            }
+          }
+          Write-Host "[PASS] All 4 COM exports present and zero external MinGW runtime DLL dependencies"
+
+      - name: Run C++ COM + HTTP.sys integration tests (CTest)
+        run: ctest --test-dir build-mingw --output-on-failure --verbose
+
+      - name: Run WSH JScript E2E tests (Reg-Free COM + Registered COM)
+        shell: pwsh
+        run: |
+          ./tests/test_wsh_e2e.ps1 `
+            -DllPath "./build-mingw/WshHttpServer.dll" `
+            -ManifestPath "./build-mingw/WshHttpServer.manifest" `
+            -DemoScriptPath "./examples/demo_server.js" `
+            -StaticRootPath "./examples/www" `
+            -RegFreePort 18484 `
+            -RegisteredPort 18585
+
+      - name: Upload MinGW COM DLL and SxS manifest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WshHttpServer-win-x64-mingw
+          path: |
+            build-mingw/WshHttpServer.dll
+            build-mingw/WshHttpServer.manifest
           if-no-files-found: error

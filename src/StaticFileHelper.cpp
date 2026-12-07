@@ -1,6 +1,7 @@
 #include "StaticFileHelper.h"
 
 #include <windows.h>
+#include <wchar.h>
 
 #include <algorithm>
 #include <cwctype>

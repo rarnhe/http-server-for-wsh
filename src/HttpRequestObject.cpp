@@ -3,7 +3,9 @@
 #include "ComGuids.h"
 #include "StaticFileHelper.h"
 
+#include <objbase.h>
 #include <oleauto.h>
+#include <wchar.h>
 
 namespace wsh_http {
 

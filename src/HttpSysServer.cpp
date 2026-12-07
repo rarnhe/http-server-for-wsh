@@ -4,7 +4,9 @@
 #include "HttpRequestObject.h"
 #include "StaticFileHelper.h"
 
+#include <objbase.h>
 #include <oleauto.h>
+#include <wchar.h>
 
 #include <chrono>
 #include <cstring>
