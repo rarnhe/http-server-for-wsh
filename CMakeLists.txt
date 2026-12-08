@@ -20,27 +20,29 @@ else()
     set(WSH_MANIFEST_ARCH "x86")
 endif()
 
+set(HTTP_SERVER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/http-server")
+
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WshHttpServer.manifest.in
+    ${HTTP_SERVER_SOURCE_DIR}/WshHttpServer.manifest.in
     ${CMAKE_CURRENT_BINARY_DIR}/WshHttpServer.manifest
     @ONLY
 )
 
 add_library(WshHttpServer SHARED
-    src/ComGuids.h
-    src/DllMain.cpp
-    src/HttpRequestObject.h
-    src/HttpRequestObject.cpp
-    src/HttpSysServer.h
-    src/HttpSysServer.cpp
-    src/StaticFileHelper.h
-    src/StaticFileHelper.cpp
-    src/WshHttpServer.def
+    ${HTTP_SERVER_SOURCE_DIR}/ComGuids.h
+    ${HTTP_SERVER_SOURCE_DIR}/DllMain.cpp
+    ${HTTP_SERVER_SOURCE_DIR}/HttpRequestObject.h
+    ${HTTP_SERVER_SOURCE_DIR}/HttpRequestObject.cpp
+    ${HTTP_SERVER_SOURCE_DIR}/HttpSysServer.h
+    ${HTTP_SERVER_SOURCE_DIR}/HttpSysServer.cpp
+    ${HTTP_SERVER_SOURCE_DIR}/StaticFileHelper.h
+    ${HTTP_SERVER_SOURCE_DIR}/StaticFileHelper.cpp
+    ${HTTP_SERVER_SOURCE_DIR}/WshHttpServer.def
 )
 
 target_include_directories(WshHttpServer
     PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${HTTP_SERVER_SOURCE_DIR}
 )
 
 target_compile_definitions(WshHttpServer
@@ -95,7 +97,7 @@ if(BUILD_TESTING)
 
     target_include_directories(test_http_server
         PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${HTTP_SERVER_SOURCE_DIR}
     )
 
     target_compile_definitions(test_http_server

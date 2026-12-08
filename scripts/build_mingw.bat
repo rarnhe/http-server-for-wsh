@@ -22,6 +22,12 @@ for %%I in ("%~dp0..") do set "REPO_DIR=%%~fI"
 if not exist "!REPO_DIR!\CMakeLists.txt" set "REPO_DIR=%CD%"
 if "!REPO_DIR:~-1!"=="\" set "REPO_DIR=!REPO_DIR:~0,-1!"
 
+rem Keep the repository root as the CMake entry point for all native modules.
+if not exist "!REPO_DIR!\src\http-server\WshHttpServer.manifest.in" (
+    echo [ERROR] HTTP server module not found under: !REPO_DIR!\src\http-server
+    exit /b 1
+)
+
 set "GXX_PATH=!MINGW_BIN!\g++.exe"
 set "MAKE_PATH=!MINGW_BIN!\mingw32-make.exe"
 

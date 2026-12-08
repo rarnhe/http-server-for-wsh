@@ -1,107 +1,171 @@
-# http-server-for-wsh
+# the-missing-dll-for-wsh
 
-Minimal prototype of a **C++ COM DLL + Windows HTTP.sys (v2.0)** HTTP server built with **CMake + Visual Studio**, callable from Windows Script Host (**JScript**) either **without registration (Registration-Free COM via `Microsoft.Windows.ActCtx` + `.manifest`)** or via standard `regsvr32` + `ActiveXObject`.
+为 Windows Script Host（WSH）的 JScript 补齐原生能力的 C++ COM DLL 项目。当前实现 HTTP Server 模块，未来可在 src/ 下增加其他独立功能模块。使用 Windows 原生 API、C++17 和 CMake，支持 Visual Studio（MSVC）及 MinGW-w64。
 
-Scope is intentionally minimal (no business logic):
-- **GET** requests (`Method`, `Path`, `Query`, `RawUrl`, `SendText`)
-- **POST** requests (`Body`, `BodyLength`, `ContentType`, `SendText`)
-- **Static file serving** (automatic `StaticRoot` mapping + explicit `req.SendFile()`, served directly via HTTP.sys kernel `HttpDataChunkFromFileHandle` with MIME type detection and path-traversal protection)
-- **Stop** (`server.Stop()` with graceful `HttpShutdownRequestQueue`, worker thread join, and port release)
-- Non-`GET`/`POST` methods automatically receive `405 Method Not Allowed` (`Allow: GET, POST`)
+## 1. HTTP Server
 
-## Project Structure
+基于 Windows HTTP.sys v2.0 与 COM IDispatch 实现 HTTP 服务，脚本通过 COM 对象访问，不需要 Node.js 或额外的 HTTP 服务进程。
 
-- `CMakeLists.txt` — Builds `WshHttpServer.dll` (static CRT `/MT` in Release for portable deployment), generates `WshHttpServer.manifest` beside the DLL, and builds `test_http_server` (CTest)
-- `src/` — Pure Win32 C++ COM (`IDispatch`, `IClassFactory`, `regsvr32` registration) + HTTP.sys v2.0 implementation + `WshHttpServer.manifest.in`
-- `examples/demo_regfree.js` — Standalone **Registration-Free COM** WSH JScript host (no `regsvr32` needed)
-- `examples/demo_server.js` — WSH JScript host supporting both Reg-Free COM (with manifest arg) and Registered COM
-- `examples/www/` — Sample static files (`index.html`, `hello.txt`, `data.json`, `empty.txt`)
-- `tests/test_http_server.cpp` — C++ COM + HTTP.sys + WinHTTP automated tests
-- `tests/test_wsh_e2e.ps1` — End-to-end verification of **Registration-Free COM** (confirming clean registry) and **Registered COM** (`regsvr32`)
-- `.github/workflows/ci.yml` — Windows GitHub Actions CI pipeline
-- `test_report.md` — Dual-track verification report
+- 支持 GET、POST、UTF-8 文本和 Base64 解码后的二进制响应。
+- 支持查询参数、请求体、请求头、客户端 IP 地址以及自定义响应头。
+- 支持 StaticRoot 自动映射静态文件和 SendFile 显式文件响应，借助 HTTP.sys 的 HttpDataChunkFromFileHandle 发送文件，自动识别 MIME 类型，并保护静态根目录免受路径穿越。
+- 其他 HTTP 方法返回 405 Method Not Allowed，响应包含 Allow: GET, POST。
+- Stop() 优雅关闭请求队列、等待工作线程退出并释放端口。
+- 支持免注册 COM（推荐）和 regsvr32 注册 COM 两种加载方式。
 
-## Build (Windows + Visual Studio + CMake)
+## 2. 目录结构
 
-```powershell
+~~~text
+the-missing-dll-for-wsh/
+├── CMakeLists.txt              # 统一构建入口
+├── src/
+│   └── http-server/            # HTTP Server 原生模块
+│       ├── ComGuids.h           # COM 标识
+│       ├── DllMain.cpp          # DLL 入口、类工厂及注册
+│       ├── HttpSysServer.cpp    # HTTP.sys 服务
+│       ├── HttpSysServer.h
+│       ├── HttpRequestObject.cpp # 请求及响应对象
+│       ├── HttpRequestObject.h
+│       ├── StaticFileHelper.cpp # 静态文件处理
+│       ├── StaticFileHelper.h
+│       ├── WshHttpServer.def    # DLL 导出定义
+│       └── WshHttpServer.manifest.in
+├── scripts/
+│   └── build_mingw.bat          # MinGW-w64 构建脚本
+├── examples/
+│   ├── demo_regfree.js          # 免注册 COM 示例
+│   ├── demo_server.js           # 两种 COM 加载方式的示例
+│   └── www/                     # 示例静态文件
+├── tests/
+│   ├── test_http_server.cpp     # C++ 集成测试
+│   └── test_wsh_e2e.ps1          # WSH 端到端测试
+├── .github/workflows/ci.yml     # Windows 自动化构建与测试
+├── build-mingw/                 # 已提交的预编译产物
+└── test_report.md               # 双轨验证记录
+~~~
+
+## 3. 编译
+
+在 Windows 上从仓库根目录执行。需要 CMake 3.20 或更高版本，以及支持 C++17 的编译器。
+
+### Visual Studio（x64）
+
+~~~powershell
 cmake -S . -B build -A x64
-cmake --build build --config Release
-```
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+~~~
 
-Output files in `build\Release\`:
-- `WshHttpServer.dll`
-- `WshHttpServer.manifest`
+产物位于 build\Release\，Release 静态链接 MSVC CRT（/MT）。
 
-## Usage Option 1: Registration-Free COM (Recommended, No `regsvr32`)
+### MinGW-w64（x64）
 
-Keep `WshHttpServer.dll` and `WshHttpServer.manifest` in the same directory and load via Windows built-in `Microsoft.Windows.ActCtx`:
+~~~bat
+scripts\build_mingw.bat "C:\path\to\mingw64\bin" build-mingw
+ctest --test-dir build-mingw --output-on-failure
+~~~
 
-```javascript
+脚本自动过滤 PATH 中包含 sh.exe 的目录，并在仓库路径包含非 ASCII 字符时尝试使用临时 subst 盘符。MinGW 构建静态链接编译器运行库。
+
+两个工具链均生成 WshHttpServer.dll、WshHttpServer.manifest 和测试程序 test_http_server.exe。部署时将 DLL 与 manifest 放在同一目录，且 DLL 位数须与 cscript.exe 一致。仓库已有预编译产物不等同于当前提交的新构建，请以对应提交的 Actions artifacts 为准。
+
+## 4. 使用方法
+
+### 方式一：免注册 COM（推荐）
+
+通过 Windows 自带的 Microsoft.Windows.ActCtx 加载同目录下的 DLL 与 manifest，无须执行 regsvr32。
+
+~~~javascript
 var actCtx = new ActiveXObject("Microsoft.Windows.ActCtx");
 actCtx.Manifest = "C:\\path\\to\\WshHttpServer.manifest";
 var server = actCtx.CreateObject("WshHttpServer.Server");
 
 server.StaticRoot = "C:\\path\\to\\www";
 server.Start("http://127.0.0.1:18080/");
-```
+while (server.IsRunning) {
+    var req = server.NextRequest(1000);
+    if (req) req.SendText(200, "Hello from WSH!");
+}
+~~~
 
-Run directly with 64-bit `cscript.exe` (no `regsvr32` required):
+运行完整示例（64 位 cscript）：
 
-```powershell
+~~~cmd
 C:\Windows\System32\cscript.exe //Nologo examples\demo_regfree.js build\Release\WshHttpServer.manifest http://127.0.0.1:18080/ examples\www
-```
+~~~
 
-## Usage Option 2: Standard Registered COM (`regsvr32`)
+MinGW 构建时，将 manifest 路径改为 build-mingw\WshHttpServer.manifest。
 
-```powershell
-# Register COM DLL (x64; falls back to HKCU if not elevated)
+### 方式二：注册 COM
+
+~~~cmd
 regsvr32 /s build\Release\WshHttpServer.dll
-
-# Run JScript host using standard ActiveXObject("WshHttpServer.Server")
 C:\Windows\System32\cscript.exe //Nologo examples\demo_server.js http://127.0.0.1:18080/ examples\www
-
-# Unregister COM DLL when done
 regsvr32 /u /s build\Release\WshHttpServer.dll
-```
+~~~
 
-> Note: Binding an HTTP.sys URL prefix requires Administrator privileges or a URL ACL (`netsh http add urlacl url=http://127.0.0.1:18080/ user=%USERNAME%`).
+注册后可通过 new ActiveXObject("WshHttpServer.Server") 创建服务对象。注册代码在非提升权限时可回退到当前用户注册表。免注册 COM 不意味着免除 HTTP.sys 监听权限：绑定 URL 前缀需要管理员权限或对应 URL ACL。例如在管理员 CMD 中执行：
 
-## COM API (`WshHttpServer.Server`)
+~~~cmd
+netsh http add urlacl url=http://127.0.0.1:18080/ user="%USERDOMAIN%\%USERNAME%"
+~~~
 
-All responses (dynamic, binary, static files, and errors) automatically include default HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`), which can be customized or overridden via `server.SetDefaultHeader` or `req.SetHeader`.
+仅在确有需要且获得授权时添加 URL ACL；示例默认只监听本地回环地址。
 
-### `WshHttpServer.Server`
-| Member | Kind | Description |
+## 5. COM API
+
+ProgID：WshHttpServer.Server。下表 R 表示只读，R/W 表示可读写。
+
+### 服务对象
+
+| 成员 | 类型 | 说明 |
 |---|---|---|
-| `Start(urlPrefix)` | Method | Starts HTTP.sys listening on `urlPrefix` (e.g. `"http://127.0.0.1:18080/"`) |
-| `Stop()` | Method | Gracefully stops HTTP.sys, joins worker thread, releases port (idempotent) |
-| `NextRequest([timeoutMs])` | Method | Waits for next dynamic `GET`/`POST` request (`-1` infinite, `0` poll, `>0` ms); returns request object or `null` |
-| `SetStaticRoot(dirPath)` | Method | Sets root directory for automatic kernel-mode static file serving |
-| `SetDefaultHeader(name, value)` | Method | Sets/overrides a server-wide default response header (empty value removes it; rejects CR/LF) |
-| `StaticRoot` | Property (R/W) | Gets or sets static root directory |
-| `IsRunning` | Property (R) | `true` while server is running |
-| `UrlPrefix` | Property (R) | Bound URL prefix |
-| `LastError` | Property (R) | Last Win32 error code |
+| Start(urlPrefix) | 方法 | 启动 HTTP.sys，绑定指定 URL 前缀 |
+| Stop() | 方法 | 优雅停止、等待工作线程退出并释放端口；重复调用安全 |
+| NextRequest([timeoutMs]) | 方法 | 等待下一个动态 GET/POST 请求；-1 无限等待，0 轮询，正数为毫秒；返回请求对象或 null |
+| SetStaticRoot(dirPath) | 方法 | 设置自动静态文件服务根目录 |
+| SetDefaultHeader(name, value) | 方法 | 设置或覆盖全局默认响应头；空值移除，拒绝 CR/LF |
+| StaticRoot | R/W | 静态文件根目录 |
+| IsRunning | R | 服务是否运行 |
+| UrlPrefix | R | 已绑定的 URL 前缀 |
+| LastError | R | 最近一次 Win32 错误码 |
 
-### Request Object (returned by `NextRequest`)
-| Member | Kind | Description |
+### 请求对象（NextRequest 返回）
+
+| 成员 | 类型 | 说明 |
 |---|---|---|
-| `Method` | Property (R) | `"GET"` or `"POST"` |
-| `Path` | Property (R) | URL path without query string |
-| `Query` | Property (R) | Query string without leading `?` |
-| `RawUrl` | Property (R) | Raw request URL |
-| `ContentType` | Property (R) | Request `Content-Type` header |
-| `Host` | Property (R) | Request `Host` header |
-| `Origin` | Property (R) | Request `Origin` header (empty if absent) |
-| `Referer` | Property (R) | Request `Referer` header (empty if absent) |
-| `UserAgent` | Property (R) | Request `User-Agent` header (empty if absent) |
-| `RemoteAddress` | Property (R) | Client IP address (e.g. `"127.0.0.1"`, `"::1"`) |
-| `Headers` | Property (R) | All request headers formatted as `"Name: Value\r\n..."` |
-| `Body` | Property (R) | UTF-8 decoded request body |
-| `BodyLength` | Property (R) | Request body length in bytes |
-| `Responded` | Property (R) | `true` if a response has been sent |
-| `GetHeader(name)` | Method | Case-insensitive lookup for any request header (known or unknown) |
-| `SetHeader(name, value)` | Method | Sets/overrides a response header for this request (empty value suppresses a default header; rejects CR/LF) |
-| `SendText(statusCode, body[, contentType])` | Method | Sends UTF-8 text response (default `text/plain; charset=utf-8`) |
-| `SendBase64(statusCode, base64Body[, contentType])` | Method | Decodes Base64 and sends arbitrary raw memory bytes (default `application/octet-stream`) |
-| `SendFile(filePath[, contentType])` | Method | Sends file via HTTP.sys kernel `HttpDataChunkFromFileHandle` |
+| Method | R | GET 或 POST |
+| Path | R | 不含查询字符串的 URL 路径 |
+| Query | R | 不含前导问号的查询字符串 |
+| RawUrl | R | 原始请求 URL |
+| ContentType | R | 请求 Content-Type |
+| Host | R | 请求 Host |
+| Origin | R | 请求 Origin；不存在时为空 |
+| Referer | R | 请求 Referer；不存在时为空 |
+| UserAgent | R | 请求 User-Agent；不存在时为空 |
+| RemoteAddress | R | 客户端 IP，例如 127.0.0.1、::1 |
+| Headers | R | 所有请求头，格式为 Name: Value 后接 CRLF |
+| Body | R | 按 UTF-8 解码的请求体 |
+| BodyLength | R | 请求体字节数 |
+| Responded | R | 是否已发送响应 |
+| GetHeader(name) | 方法 | 不区分大小写地查找任意请求头 |
+| SetHeader(name, value) | 方法 | 设置当前请求的响应头；空值抑制默认头，拒绝 CR/LF |
+| SendText(statusCode, body[, contentType]) | 方法 | 发送 UTF-8 文本，默认 text/plain; charset=utf-8 |
+| SendBase64(statusCode, base64Body[, contentType]) | 方法 | 解码 Base64 并发送原始字节，默认 application/octet-stream |
+| SendFile(filePath[, contentType]) | 方法 | 使用 HTTP.sys 文件句柄发送文件 |
+
+### 默认安全响应头
+
+动态、二进制、静态文件及错误响应均默认包含以下响应头，可以通过 server.SetDefaultHeader 或 req.SetHeader 自定义：
+
+- X-Content-Type-Options: nosniff
+- X-Frame-Options: SAMEORIGIN
+- Referrer-Policy: no-referrer
+- Cache-Control: no-store
+
+## 6. 双轨测试
+
+- [GitHub Actions](https://github.com/rarnhe/the-missing-dll-for-wsh/actions)：Windows MSVC 和 MinGW-w64 均执行构建、COM 导出检查、CTest、免注册及注册 COM 端到端测试；MinGW 额外检查运行库依赖。
+- [test_report.md](test_report.md)：记录验证结果。每次 CI 运行生成带提交 SHA 的 test-report artifact（包括失败时的报告），避免将历史结果误认为当前提交的结果。
+
+新增原生功能时，可在 src/ 下建立独立模块，通过根 CMakeLists.txt 统一管理。HTTP Server 的 COM 标识、DLL 名称、manifest 名称及现有脚本调用方式保持不变。

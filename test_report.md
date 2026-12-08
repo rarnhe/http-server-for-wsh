@@ -1,3 +1,13 @@
+# 当前重构验证报告
+
+状态：**待验证（PENDING）**。本次迁移必须重新执行 MSVC 和 MinGW-w64 的构建、导出检查、CTest 与 WSH E2E；不得沿用历史 PASS 作为本次结果。当前运行的 `test-report` artifact 包含带提交 SHA 的 `test_report.md`，无论构建成功或失败均尝试生成。
+
+[查看 GitHub Actions](https://github.com/rarnhe/the-missing-dll-for-wsh/actions)
+
+下方为迁移前的历史记录；仓库中已有的 `build-mingw/` 二进制仍为旧运行产物。
+
+---
+
 # Test & Verification Report (`http-server-for-wsh`)
 
 ## 1. Verification Summary

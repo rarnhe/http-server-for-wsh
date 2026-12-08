@@ -2,8 +2,10 @@ name: Build and Verify WSH HTTP.sys COM DLL
 
 on:
   push:
+    paths-ignore: ['test_report.md']
   pull_request:
     branches: ["main"]
+    paths-ignore: ['test_report.md']
   workflow_dispatch:
 
 jobs:
@@ -131,3 +133,45 @@ jobs:
             build-mingw/WshHttpServer.manifest
             build-mingw/test_http_server.exe
           if-no-files-found: error
+
+  verification-report:
+    name: Generate dual-track verification report
+    needs: [build-and-test-windows, build-and-test-mingw]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    env:
+      MSVC_RESULT: ${{ needs.build-and-test-windows.result }}
+      MINGW_RESULT: ${{ needs.build-and-test-mingw.result }}
+    steps:
+      - name: Generate test_report.md
+        shell: bash
+        run: |
+          overall=FAIL
+          if [[ "$MSVC_RESULT" == success && "$MINGW_RESULT" == success ]]; then
+            overall=PASS
+          fi
+          {
+            echo '# Test & Verification Report'
+            echo
+            echo "- Source commit: $GITHUB_SHA"
+            echo "- Workflow: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Overall: **$overall**"
+            echo
+            echo '| Verification track | Result |'
+            echo '|---|---|'
+            echo "| Windows MSVC (build, exports, CTest, WSH E2E, artifacts) | $MSVC_RESULT |"
+            echo "| Windows MinGW-w64 (BAT build, exports/runtime dependencies, CTest, WSH E2E, artifacts) | $MINGW_RESULT |"
+            echo
+            echo 'See the linked workflow jobs for detailed step logs. A failed or skipped job is not a passing verification.'
+          } > test_report.md
+          cat test_report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test_report.md
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: test_report.md
+          if-no-files-found: error
+      - name: Enforce both verification tracks
+        shell: bash
+        run: |
+          [[ "$MSVC_RESULT" == success && "$MINGW_RESULT" == success ]]
