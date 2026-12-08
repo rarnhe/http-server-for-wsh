@@ -1,10 +1,44 @@
 # 当前重构验证报告
 
-状态：**待验证（PENDING）**。本次迁移必须重新执行 MSVC 和 MinGW-w64 的构建、导出检查、CTest 与 WSH E2E；不得沿用历史 PASS 作为本次结果。当前运行的 `test-report` artifact 包含带提交 SHA 的 `test_report.md`，无论构建成功或失败均尝试生成。
+- 验证日期：2026-12-08
+- 被测提交：[af75822](https://github.com/rarnhe/the-missing-dll-for-wsh/commit/af75822f5cf48ca8cf01633fdce94157f0741a2f)
+- GitHub Actions：[Run 48068457980](https://github.com/rarnhe/the-missing-dll-for-wsh/actions/runs/48068457980)
+- 总结：**PASS — 双轨验证通过**
 
-[查看 GitHub Actions](https://github.com/rarnhe/the-missing-dll-for-wsh/actions)
+## 1. 验证矩阵
 
-下方为迁移前的历史记录；仓库中已有的 `build-mingw/` 二进制仍为旧运行产物。
+| 验证项 | MSVC x64 | MinGW-w64 x64 |
+|---|---|---|
+| CMake 配置及 Release 编译（MinGW 使用 BAT） | PASS | PASS |
+| DLL、manifest 及四个 COM 导出检查 | PASS | PASS |
+| CTest 集成测试 | PASS（1/1 CTest，11/11 内部用例） | PASS（1/1 CTest，11/11 内部用例） |
+| WSH 免注册 COM E2E | PASS | PASS |
+| WSH 注册 COM E2E 与清理 | PASS | PASS |
+| MinGW 外部运行库依赖检查 | 不适用 | PASS |
+| 编译产物上传 | PASS | PASS |
+
+日志：[MSVC](https://github.com/rarnhe/the-missing-dll-for-wsh/actions/runs/48068457980/job/147484604016) · [MinGW](https://github.com/rarnhe/the-missing-dll-for-wsh/actions/runs/48068457980/job/147484604446)。
+
+两套工具链日志均显示 11 项内部用例全部 PASS、CTest 100% passed、ALL WSH JSCRIPT E2E TESTS (REG-FREE + REGISTERED) PASSED。覆盖 GET/POST UTF-8、请求头、二进制响应、静态文件、默认安全响应头、403/404/405、停止及端口释放、COM 引用计数等。MinGW objdump 检查确认无额外 MinGW 运行库 DLL 依赖。
+
+## 2. 目录迁移核查
+
+- 原 src/ 的 10 个源文件均迁移至 src/http-server/，Git blob SHA 与原文件完全一致。
+- tests/、examples/ 的文件内容未改变，未削弱现有测试。
+- CMake 源文件、头文件目录、DEF 和 manifest 模板路径已同步更新；BAT 新增模块目录检查。
+- README 已按新仓库定位和模块结构整理为中文。
+
+## 3. 产物与报告
+
+本次 Actions 的三个 artifact 已成功上传：
+
+- [WshHttpServer-win-x64-msvc](https://github.com/rarnhe/the-missing-dll-for-wsh/actions/runs/48068457980/artifacts/16171098295)
+- [WshHttpServer-win-x64-mingw](https://github.com/rarnhe/the-missing-dll-for-wsh/actions/runs/48068457980/artifacts/16171028366)
+- [test-report](https://github.com/rarnhe/the-missing-dll-for-wsh/actions/runs/48068457980/artifacts/16171018431)（自动生成的 test_report.md；报告生成、上传及双轨门禁步骤均通过）
+
+仓库中原有 build-mingw/ 预编译二进制未替换；本次新编译产物以 Actions artifact 为准。报告记录提交不改变被测源码，CI 忽略仅修改 test_report.md 的提交，避免循环触发。
+
+以下为迁移前历史记录，不作为本次验证依据。
 
 ---
 
