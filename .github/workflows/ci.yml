@@ -1,0 +1,133 @@
+name: Build and Verify WSH HTTP.sys COM DLL
+
+on:
+  push:
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build-and-test-windows:
+    name: Visual Studio + CMake (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure with CMake + Visual Studio (x64)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A x64
+          Select-String -Path build/CMakeCache.txt -Pattern "^CMAKE_GENERATOR:|^CMAKE_CXX_COMPILER:"
+
+      - name: Build COM DLL and tests (Release)
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify DLL artifact, SxS manifest, and COM exports (dumpbin)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VS_PATH=%%i
+          if not defined VS_PATH exit /b 1
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
+          if not exist "build\Release\WshHttpServer.dll" exit /b 1
+          if not exist "build\Release\WshHttpServer.manifest" exit /b 1
+          type build\Release\WshHttpServer.manifest
+          dumpbin /exports build\Release\WshHttpServer.dll > exports.txt
+          type exports.txt
+          findstr /C:"DllGetClassObject" exports.txt || exit /b 1
+          findstr /C:"DllCanUnloadNow" exports.txt || exit /b 1
+          findstr /C:"DllRegisterServer" exports.txt || exit /b 1
+          findstr /C:"DllUnregisterServer" exports.txt || exit /b 1
+
+      - name: Run C++ COM + HTTP.sys integration tests (CTest)
+        run: ctest --test-dir build -C Release --output-on-failure --verbose
+
+      - name: Run WSH JScript E2E tests (Reg-Free COM + Registered COM)
+        shell: pwsh
+        run: |
+          ./tests/test_wsh_e2e.ps1 `
+            -DllPath "./build/Release/WshHttpServer.dll" `
+            -ManifestPath "./build/Release/WshHttpServer.manifest" `
+            -DemoScriptPath "./examples/demo_server.js" `
+            -StaticRootPath "./examples/www" `
+            -RegFreePort 18383 `
+            -RegisteredPort 18282
+
+      - name: Upload compiled COM DLL and SxS manifest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WshHttpServer-win-x64-msvc
+          path: |
+            build/Release/WshHttpServer.dll
+            build/Release/WshHttpServer.manifest
+          if-no-files-found: error
+
+  build-and-test-mingw:
+    name: MinGW-w64 + CMake (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure and Build with MinGW-w64 + CMake (Release)
+        shell: pwsh
+        run: |
+          $mingwBin = if (Test-Path "C:\msys64\mingw64\bin\g++.exe") {
+            "C:\msys64\mingw64\bin"
+          } elseif (Test-Path "C:\ProgramData\mingw64\mingw64\bin\g++.exe") {
+            "C:\ProgramData\mingw64\mingw64\bin"
+          } else {
+            (Split-Path (Get-Command g++).Source)
+          }
+          Write-Host "Using MinGW-w64 at: $mingwBin"
+          "MINGW_BIN=$mingwBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$mingwBin\g++.exe" --version
+
+          cmd /c "scripts\build_mingw.bat `"$mingwBin`" build-mingw"
+          if ($LASTEXITCODE -ne 0) { throw "scripts/build_mingw.bat failed with exit code $LASTEXITCODE" }
+
+          if (-not (Test-Path "build-mingw\WshHttpServer.dll")) { throw "Missing WshHttpServer.dll" }
+          if (-not (Test-Path "build-mingw\WshHttpServer.manifest")) { throw "Missing WshHttpServer.manifest" }
+
+      - name: Verify MinGW DLL exports and runtime dependencies (objdump)
+        shell: pwsh
+        run: |
+          $out = & "$env:MINGW_BIN\objdump.exe" -p build-mingw/WshHttpServer.dll
+          $dllDeps = $out | Select-String "DLL Name:"
+          Write-Host "=== DLL Dependencies ==="
+          $dllDeps | ForEach-Object { Write-Host $_.Line }
+          if ($dllDeps -match "libstdc\+\+|libgcc|libwinpthread") {
+            throw "Unexpected MinGW runtime DLL dependency found!"
+          }
+          foreach ($sym in @("DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer")) {
+            if (-not ($out | Select-String $sym)) {
+              throw "Missing COM export: $sym"
+            }
+          }
+          Write-Host "[PASS] All 4 COM exports present and zero external MinGW runtime DLL dependencies"
+
+      - name: Run C++ COM + HTTP.sys integration tests (CTest)
+        run: ctest --test-dir build-mingw --output-on-failure --verbose
+
+      - name: Run WSH JScript E2E tests (Reg-Free COM + Registered COM)
+        shell: pwsh
+        run: |
+          ./tests/test_wsh_e2e.ps1 `
+            -DllPath "./build-mingw/WshHttpServer.dll" `
+            -ManifestPath "./build-mingw/WshHttpServer.manifest" `
+            -DemoScriptPath "./examples/demo_server.js" `
+            -StaticRootPath "./examples/www" `
+            -RegFreePort 18484 `
+            -RegisteredPort 18585
+
+      - name: Upload MinGW COM DLL, test executable, and SxS manifest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WshHttpServer-win-x64-mingw
+          path: |
+            build-mingw/WshHttpServer.dll
+            build-mingw/WshHttpServer.manifest
+            build-mingw/test_http_server.exe
+          if-no-files-found: error

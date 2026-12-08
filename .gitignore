@@ -43,6 +43,13 @@
 [Bb]uild-*/
 cmake-build-*/
 
+# Keep prebuilt MinGW artifacts in build-mingw/ for direct online reference
+!build-mingw/
+build-mingw/*
+!build-mingw/WshHttpServer.dll
+!build-mingw/WshHttpServer.manifest
+!build-mingw/test_http_server.exe
+
 # CMake generated files
 CMakeFiles/
 CMakeCache.txt

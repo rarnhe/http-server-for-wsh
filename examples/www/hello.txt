@@ -1,0 +1,1 @@
+Hello from static file! 中文静态文件测试
